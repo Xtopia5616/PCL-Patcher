@@ -71,6 +71,88 @@ internal static partial class Program
         ins.OpCode == OpCodes.Br || ins.OpCode == OpCodes.Br_S ||
         ins.OpCode == OpCodes.Brfalse || ins.OpCode == OpCodes.Brfalse_S;
 
+    // ---------------------------------------------------------------------
+    // 2.99.2.0 rewrote DownloadLatestPCL. UpdateMark is gone; the method now
+    // first tries each PatchUrls delta (URL contains the local exe MD5), then
+    // falls back to DownloadUrls ("Update.zip" + "增量更新不可用，使用完整包进行更新").
+    // A patched exe has a different MD5, so the delta attempt can only 404.
+    //
+    // Inside the PatchUrls enumerator loop the compiler emitted:
+    //   ldloc.s  V_24               ; current JToken
+    //   stloc.s  V_24
+    //   ldloc.s  V_10               ; baseline version text (null => skip)
+    //   brtrue.s next
+    //   leave.s  fullPackageBlock   ; <-- already jumps to DownloadUrls setup
+    //
+    // Replace the version load with ldnull. The existing brtrue then consumes
+    // that null and falls straight into its own leave to the full-package
+    // block. No branch or exception-handler boundary moves, and the stack is
+    // empty both before the load and after the branch: delta patching is
+    // unreachable while the compiler's own control flow stays intact.
+    // ---------------------------------------------------------------------
+    private enum FullPackageRouteKind
+    {
+        LatestOriginal,
+        LatestPatched
+    }
+
+    private sealed record FullPackageRoute(MethodDef Method, Instruction Site, Instruction Target,
+        FullPackageRouteKind Kind);
+
+    private static FullPackageRoute? FindLatestFullPackageRoute(ModuleDef module)
+    {
+        var secret = module.Find("PCL.ModSecret", false);
+        var method = secret?.Methods.FirstOrDefault(m => m.Name == "DownloadLatestPCL");
+        if (method?.Body is null) return null;
+        var ins = method.Body.Instructions;
+
+        var patchUrls = -1;
+        for (var i = 0; i < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldstr && ins[i].Operand is string s && s == "PatchUrls")
+            {
+                patchUrls = i;
+                break;
+            }
+        }
+        if (patchUrls < 0) return null;
+
+        // The fallback block starts by concatenating the temp folder with
+        // "Update.zip", then reads DownloadUrls from the server config.
+        var fullBlock = -1;
+        for (var i = patchUrls; i < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldstr && ins[i].Operand is string s && s == "Update.zip")
+            {
+                // The preceding ldloc is the block entry; the leave targets it.
+                if (i > 0 && ins[i - 1].OpCode.Code is Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 or Code.Ldloc_2 or Code.Ldloc_3)
+                    fullBlock = i - 1;
+                break;
+            }
+        }
+        if (fullBlock <= patchUrls) return null;
+        var hasDownloadUrls = false;
+        for (var i = fullBlock; i < Math.Min(fullBlock + 30, ins.Count); i++)
+            if (ins[i].OpCode == OpCodes.Ldstr && ins[i].Operand is string s && s == "DownloadUrls")
+                hasDownloadUrls = true;
+        if (!hasDownloadUrls) return null;
+
+        // The original shape is ldloc + brtrue + leave-to-fullBlock; after our
+        // patch the first instruction is ldnull instead of ldloc.
+        for (var i = patchUrls; i + 2 < fullBlock; i++)
+        {
+            if (ins[i + 1].OpCode.Code is not (Code.Brtrue or Code.Brtrue_S)) continue;
+            if (ins[i + 2].OpCode.Code is not (Code.Leave or Code.Leave_S)) continue;
+            if (!ReferenceEquals(ins[i + 2].Operand, ins[fullBlock])) continue;
+            if (ins[i].OpCode == OpCodes.Ldnull)
+                return new FullPackageRoute(method, ins[i], ins[fullBlock], FullPackageRouteKind.LatestPatched);
+            if (ins[i].OpCode.Code is not (Code.Ldloc or Code.Ldloc_S or Code.Ldloc_0 or Code.Ldloc_1 or Code.Ldloc_2 or Code.Ldloc_3))
+                continue;
+            return new FullPackageRoute(method, ins[i], ins[fullBlock], FullPackageRouteKind.LatestOriginal);
+        }
+        return null;
+    }
+
     private static bool TargetsDownloadUrls(Instruction branch, CilBody body)
     {
         if (branch.Operand is not Instruction target) return false;
@@ -85,6 +167,20 @@ internal static partial class Program
 
     private static int PatchForceFullPackage(ModuleDef module)
     {
+        var latest = FindLatestFullPackageRoute(module);
+        if (latest is not null)
+        {
+            if (latest.Kind == FullPackageRouteKind.LatestPatched) return 0;
+            var site = latest.Site;
+            // Mutate in place so any branch that targeted this instruction keeps
+            // its reference. The following brtrue consumes the pushed null and
+            // takes the compiler's existing leave to the full-package block.
+            site.OpCode = OpCodes.Ldnull;
+            site.Operand = null;
+            SetMaxStack(latest.Method.Body);
+            return 1;
+        }
+
         var (method, branch) = FindUpdateRoute(module, allowPatched: false);
         var body = method.Body;
         var index = body.Instructions.IndexOf(branch);
@@ -97,6 +193,15 @@ internal static partial class Program
 
     private static void VerifyForceFullPackage(ModuleDef module)
     {
+        var latest = FindLatestFullPackageRoute(module);
+        if (latest is not null)
+        {
+            if (latest.Kind != FullPackageRouteKind.LatestPatched ||
+                latest.Site.OpCode != OpCodes.Ldnull || latest.Site.Operand is not null)
+                throw new InvalidOperationException("DownloadLatestPCL still enters the delta-patch loop");
+            return;
+        }
+
         var (method, branch) = FindUpdateRoute(module, allowPatched: true);
         if (branch.OpCode != OpCodes.Br && branch.OpCode != OpCodes.Br_S)
             throw new InvalidOperationException("update route is still conditional");

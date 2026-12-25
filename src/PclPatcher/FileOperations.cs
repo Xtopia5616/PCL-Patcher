@@ -40,12 +40,24 @@ internal static partial class Program
         // patching looks like. Rebuilding from that backup silently downgrades
         // the launcher, so refuse unless the downgrade is explicit. --force only
         // skips the identity check; allowing a downgrade is a separate decision.
+        //
+        // The numeric FileVersion is not enough on its own: a release and its
+        // snapshot share it (2.99.2.0 release and snapshot 422 are both
+        // "2.99.2.0"). Also require the backup's channel to match the banner in
+        // the source, so a same-number build of the other channel is treated as
+        // a mismatch too.
         var sourceVersion = FileVersionInfo.GetVersionInfo(source).FileVersion;
         var backupVersion = FileVersionInfo.GetVersionInfo(backup).FileVersion;
-        if (!string.Equals(sourceVersion, backupVersion, StringComparison.OrdinalIgnoreCase))
+        var sourceChannel = DetectChannel(source, sourceVersion ?? "<unknown>");
+        var sameVersion = string.Equals(sourceVersion, backupVersion, StringComparison.OrdinalIgnoreCase);
+        var sameChannel = sourceChannel == "unknown" || backupProfile.Channel == sourceChannel;
+        if (!sameVersion || !sameChannel)
         {
+            var mismatch = sameVersion
+                ? $"source is the {ChannelLabel(sourceChannel)} channel but {Path.GetFileName(backup)} is {backupProfile.Label}"
+                : $"source is patched ({sourceVersion}) but {Path.GetFileName(backup)} is a different build ({backupVersion})";
             var message =
-                $"source is patched ({sourceVersion}) but {Path.GetFileName(backup)} is a different build ({backupVersion}); " +
+                mismatch + "; " +
                 "rebuilding from it would downgrade the launcher. Put the pristine " +
                 $"{sourceVersion} build back (PCL: 检查更新 → 下载完整包) and patch again, " +
                 "or pass --allow-downgrade to accept the downgrade.";

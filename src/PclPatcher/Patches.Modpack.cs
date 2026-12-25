@@ -1,4 +1,4 @@
-﻿namespace PclPatcher;
+namespace PclPatcher;
 
 internal static partial class Program
 {
@@ -7,10 +7,49 @@ internal static partial class Program
     // ---------------------------------------------------------------------
     private static int PatchModpackInstall(ModuleDef module)
     {
+        // 2.99.2.0 still ships the real picker and the full seven-way switch.
+        // Only a runtime `If Not HasDeveloperKey` guard hides them, so flipping
+        // that boolean is enough; rebuilding an intact switch would be needless
+        // risk. Older 2.99.0.x builds had the switch compiled away instead.
+        var modpack = FindType(module, "PCL.ModModpack");
+        var entry = modpack.Methods.First(m => m.Name == "ModpackInstall" && m.MethodSig.Params.Count == 0);
+        var install = modpack.Methods.First(m => m.Name == "ModpackInstall" && m.MethodSig.Params.Count == 3);
+        if (HasDeveloperKeyGuard(entry) || HasDeveloperKeyGuard(install))
+            return PatchDeveloperKeyGuards(entry, install);
+
         var changes = 0;
         changes += PatchModpackSwitch(module);
         changes += PatchModpackEntry(module);
         return changes;
+    }
+
+    private static int PatchDeveloperKeyGuards(params MethodDef[] methods)
+    {
+        var changed = 0;
+        foreach (var method in methods)
+        {
+            if (!HasDeveloperKeyGuard(method)) continue;
+            var body = method.Body ?? throw new InvalidOperationException($"{method.Name} has no body");
+            foreach (var ins in body.Instructions)
+            {
+                if ((ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) ||
+                    ins.Operand is not IMethod m ||
+                    m.Name != "get_HasDeveloperKey" ||
+                    m.DeclaringType?.FullName != "PCL.ModSecret")
+                    continue;
+
+                // The getter returns bool and is immediately consumed by a
+                // branch; loading constant true keeps the stack balanced while
+                // making the not-installed branch unreachable.
+                ins.OpCode = OpCodes.Ldc_I4_1;
+                ins.Operand = null;
+                changed++;
+            }
+            SetMaxStack(body);
+        }
+
+        if (changed == 0) throw new InvalidOperationException("no ModpackInstall HasDeveloperKey guard found");
+        return changed;
     }
 
     private static void VerifyModpackInstall(ModuleDef module)
@@ -24,10 +63,14 @@ internal static partial class Program
             throw new InvalidOperationException("ModpackInstall has no dispatch switch");
         if (!ins.Any(i => i.Operand is IMethod m && m.Name == "InstallPackCurseForge"))
             throw new InvalidOperationException("ModpackInstall has no CurseForge branch");
+        if (HasDeveloperKeyGuard(install))
+            throw new InvalidOperationException("ModpackInstall still checks HasDeveloperKey");
 
         var entry = modpack.Methods.First(m => m.Name == "ModpackInstall" && m.MethodSig.Params.Count == 0);
         if (!entry.Body.Instructions.Any(i => i.Operand is IMethod m && m.Name == "SelectFile"))
             throw new InvalidOperationException("ModpackInstall() has no file picker");
+        if (HasDeveloperKeyGuard(entry))
+            throw new InvalidOperationException("ModpackInstall() still checks HasDeveloperKey");
     }
 
     private static int PatchModpackSwitch(ModuleDef module)
@@ -272,8 +315,11 @@ internal static partial class Program
     private static FieldDef FindLoaderField(ModuleDef module)
     {
         var modDownload = FindType(module, "PCL.ModDownload");
+        // ModDownload also owns the Mojang and BMCLAPI fallback loaders; pick
+        // the real combined loader by name instead of relying on metadata order.
         return modDownload.Fields.FirstOrDefault(f =>
-                   f.IsStatic && f.FieldType.FullName.Contains("DlClientListResult"))
+                   f.IsStatic && f.Name == "DlClientListLoader" &&
+                   f.FieldType.FullName.Contains("DlClientListResult"))
                ?? throw new InvalidOperationException("DlClientListLoader field not found");
     }
 

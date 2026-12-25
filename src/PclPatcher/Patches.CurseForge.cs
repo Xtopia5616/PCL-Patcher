@@ -14,11 +14,27 @@ internal static partial class Program
     private const string CurseForgeApiHost = "https://api.curseforge.com";
     private const string CurseForgeApiMirror = "https://mod.mcimirror.top/curseforge";
 
+    /// <summary>
+    /// PCL 2.99.0.x had <c>ModNet.SendRequest(string, HttpMethod, object,
+    /// Dictionary, bool, int, Encoding)</c>. 2.99.2.0 adds a trailing
+    /// <c>Nullable&lt;int&gt;</c> parameter. The URL is still argument 0, so find
+    /// the unique overload by name and its first parameter instead of binding
+    /// to a parameter count that changes between releases.
+    /// </summary>
+    private static MethodDef? FindModNetSendRequest(ModuleDef module)
+    {
+        var candidates = FindType(module, "PCL.ModNet").Methods
+            .Where(m => m.Name == "SendRequest" && m.MethodSig.Params.Count >= 7 &&
+                        (m.MethodSig.Params[0].ElementType == ElementType.String ||
+                         m.MethodSig.Params[0].FullName == "System.String"))
+            .ToList();
+        return candidates.Count == 1 ? candidates[0] : null;
+    }
+
     private static ProbeResult ProbeCurseForgeMirror(ModuleDef module)
     {
-        var method = FindType(module, "PCL.ModNet").Methods
-            .FirstOrDefault(m => m.Name == "SendRequest" && m.MethodSig is { Params.Count: 7 });
-        if (method?.Body is null) return new(PatchState.Missing, "ModNet.SendRequest/7 not found");
+        var method = FindModNetSendRequest(module);
+        if (method?.Body is null) return new(PatchState.Missing, "ModNet.SendRequest(string, …) not found");
 
         var body = method.Body;
         if (body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && i.Operand is string s && s == CurseForgeApiMirror))
@@ -31,8 +47,8 @@ internal static partial class Program
 
     private static int PatchCurseForgeMirror(ModuleDef module)
     {
-        var method = FindType(module, "PCL.ModNet").Methods
-            .First(m => m.Name == "SendRequest" && m.MethodSig is { Params.Count: 7 });
+        var method = FindModNetSendRequest(module)
+                     ?? throw new InvalidOperationException("ModNet.SendRequest(string, …) not found");
         var body = method.Body ?? throw new InvalidOperationException("SendRequest has no body");
         var replace = FindStringReplaceRef(module)
                       ?? throw new InvalidOperationException("System.String::Replace(string,string) reference not found");
@@ -53,8 +69,8 @@ internal static partial class Program
 
     private static void VerifyCurseForgeMirror(ModuleDef module)
     {
-        var method = FindType(module, "PCL.ModNet").Methods
-            .First(m => m.Name == "SendRequest" && m.MethodSig is { Params.Count: 7 });
+        var method = FindModNetSendRequest(module)
+                     ?? throw new InvalidOperationException("ModNet.SendRequest(string, …) not found");
         var ins = method.Body?.Instructions ?? throw new InvalidOperationException("SendRequest has no body");
         if (ins.Count < 5 ||
             ins[0].OpCode != OpCodes.Ldarg_0 ||

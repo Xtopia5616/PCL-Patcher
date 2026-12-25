@@ -50,8 +50,10 @@ internal static partial class Program
     };
 
     // Ordered from oldest to newest; the first entry defines the displayed range.
-    // 2.99.0.0 and 2.99.0.1 exist twice on purpose: the release build and the
-    // snapshot share all seven fingerprints but are different binaries.
+    // 2.99.0.0, 2.99.0.1 and 2.99.2.0 exist twice on purpose: the release build
+    // and the snapshot share all seven fingerprints but are different binaries.
+    // 2.99.2.0 (2026-12-20) moved three of the seven anchors and changed the
+    // patch shapes; both channels were verified on 2026-12-25.
     private static readonly PclProfile[] BuiltInProfiles =
     {
         new(
@@ -111,7 +113,36 @@ internal static partial class Program
                 ["PCL.PageLaunchLeft::RefreshButtonsUI/0"] = "0252d318cd8fb776"
             },
             Channel: "snapshot",
-            Built: "2026-10-30")
+            Built: "2026-10-30"),
+        new(
+            "2.99.2.0",
+            "8799c6f7dcfd09f02f3f9c74bcda03740210248798702094bca4c08bbfd8f985",
+            new Dictionary<string, string>
+            {
+                ["PCL.PageDownloadLeft::.ctor/0"] = "ca191eb64d73ba28",
+                ["PCL.PageDownloadInstall::LoaderInit/0"] = "b72e7fb81e2e1f34",
+                ["PCL.ModModpack::ModpackInstall/3"] = "86934e28811007d8",
+                ["PCL.PageSelectLeft::McFolderListUI/0"] = "50ae28338eedcf07",
+                ["PCL.PageDownloadResourceDetail::InitializeStackResourceVersions/1"] = "5ad3f128f863c19b",
+                ["PCL.PageInstanceModDisabled::BtnDownload_Loaded/0"] = "b8d0ed182ea307bb",
+                ["PCL.PageLaunchLeft::RefreshButtonsUI/0"] = "278163d78b8377b5"
+            },
+            Built: "2026-12-20"),
+        new(
+            "2.99.2.0",
+            "e06bbaf5a26d06105bfdafacac8cb9308bdf5725db5010e332d984cf5411add6",
+            new Dictionary<string, string>
+            {
+                ["PCL.PageDownloadLeft::.ctor/0"] = "ca191eb64d73ba28",
+                ["PCL.PageDownloadInstall::LoaderInit/0"] = "b72e7fb81e2e1f34",
+                ["PCL.ModModpack::ModpackInstall/3"] = "86934e28811007d8",
+                ["PCL.PageSelectLeft::McFolderListUI/0"] = "50ae28338eedcf07",
+                ["PCL.PageDownloadResourceDetail::InitializeStackResourceVersions/1"] = "5ad3f128f863c19b",
+                ["PCL.PageInstanceModDisabled::BtnDownload_Loaded/0"] = "b8d0ed182ea307bb",
+                ["PCL.PageLaunchLeft::RefreshButtonsUI/0"] = "278163d78b8377b5"
+            },
+            Channel: "snapshot",
+            Built: "2026-12-20")
     };
 
     /// <summary>

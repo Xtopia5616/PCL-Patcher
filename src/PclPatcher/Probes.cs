@@ -95,18 +95,22 @@ internal static partial class Program
     }
 
     /// <summary>
-    /// True when the module carries this tool's download patch: the three required
-    /// anchors are already in their patched shape. Used to tell a patched copy
-    /// apart from a newer executable that merely sits next to an old <c>.bak</c>;
-    /// a build without the patch reports Ready for these steps instead.
+    /// True only when several independent download patches are positively
+    /// present. Earlier versions OR-ed this out of the three required probes,
+    /// but an unmodified executable can already be in the "patched" shape for
+    /// individual probes (2.99.2.0 removed the ctor hiding entirely and keeps
+    /// the real loader in an else branch), which made every updated original
+    /// look like a patch product next to its stale .bak. ModifyCard and
+    /// ModpackInstall are never already visible/unrestricted in an official
+    /// build, and LoaderInit must first lose its closed-download placeholder.
     /// </summary>
     private static bool LooksPatched(ModuleDef module)
     {
         try
         {
-            return ProbeDownloadLeftCtor(module).State == PatchState.AlreadyPatched
-                   && ProbeModifyCard(module).State == PatchState.AlreadyPatched
-                   && ProbeLoaderInit(module).State == PatchState.AlreadyPatched;
+            return ProbeModifyCard(module).State == PatchState.AlreadyPatched
+                   && ProbeLoaderInit(module).State == PatchState.AlreadyPatched
+                   && ProbeModpackInstall(module).State == PatchState.AlreadyPatched;
         }
         catch (Exception)
         {
@@ -129,20 +133,90 @@ internal static partial class Program
         return new(PatchState.Missing, $"found {count}/4 hide statements");
     }
 
+    /// <summary>
+    /// One assignment to <c>PageDownloadModify.CardMinecraft.Visibility</c>.
+    /// 2.99.0.x wrote the constant directly after the getter. 2.99.2.0 gates it
+    /// on <c>HasDeveloperKey</c>, so a short conditional expression sits between
+    /// the getter and the setter; both arms still leave a Visibility constant.
+    /// </summary>
+    private sealed record CardVisibilitySite(MethodDef Method, int GetterIndex, int SetterIndex,
+        IReadOnlyList<int> Constants);
+
+    private static List<CardVisibilitySite> FindCardVisibilitySites(ModuleDef module)
+    {
+        var sites = new List<CardVisibilitySite>();
+        foreach (var method in FindType(module, "PCL.PageDownloadModify").Methods.Where(m => m.HasBody))
+        {
+            var ins = method.Body.Instructions;
+            for (var i = 0; i < ins.Count; i++)
+            {
+                if ((ins[i].OpCode != OpCodes.Call && ins[i].OpCode != OpCodes.Callvirt) ||
+                    ins[i].Operand is not IMethod getter || getter.Name != "get_CardMinecraft")
+                    continue;
+
+                // The direct form is three instructions; the key-gated form adds
+                // a get_HasDeveloperKey call and two short branches.
+                var setter = -1;
+                for (var j = i + 1; j < Math.Min(i + 12, ins.Count); j++)
+                {
+                    if ((ins[j].OpCode == OpCodes.Call || ins[j].OpCode == OpCodes.Callvirt) &&
+                        ins[j].Operand is IMethod set && set.Name == "set_Visibility")
+                    {
+                        setter = j;
+                        break;
+                    }
+                }
+                if (setter < 0) continue;
+
+                var constants = new List<int>();
+                for (var j = i + 1; j < setter; j++)
+                {
+                    if (ins[j].OpCode == OpCodes.Ldc_I4_0) constants.Add(0);
+                    else if (ins[j].OpCode == OpCodes.Ldc_I4_2) constants.Add(2);
+                    else if ((ins[j].OpCode == OpCodes.Ldc_I4 || ins[j].OpCode == OpCodes.Ldc_I4_S) &&
+                             ins[j].Operand is int value && value is 0 or 2)
+                        constants.Add(value);
+                }
+                sites.Add(new CardVisibilitySite(method, i, setter, constants));
+                i = setter;
+            }
+        }
+        return sites;
+    }
+
     private static ProbeResult ProbeModifyCard(ModuleDef module)
     {
-        var type = FindType(module, "PCL.PageDownloadModify");
-        var count = CountModifyCardPattern(type);
-        if (count == 1) return new(PatchState.Ready, "CardMinecraft Collapsed");
-        if (count == 0) return new(PatchState.AlreadyPatched, "no Collapsed CardMinecraft site");
-        return new(PatchState.Missing, $"found {count} CardMinecraft visibility site(s)");
+        var sites = FindCardVisibilitySites(module);
+        if (sites.Count == 0) return new(PatchState.Missing, "CardMinecraft visibility assignment not found");
+        if (sites.Count != 1) return new(PatchState.Missing, $"found {sites.Count} CardMinecraft visibility sites");
+
+        var constants = sites[0].Constants;
+        if (constants.Count == 0) return new(PatchState.Missing, "CardMinecraft visibility value not recognised");
+        if (constants.Contains(2))
+        {
+            var collapsed = constants.Count(v => v == 2);
+            return new(PatchState.Ready,
+                collapsed == 1 ? "CardMinecraft Collapsed" : $"CardMinecraft has {collapsed} Collapsed paths");
+        }
+        return new(PatchState.AlreadyPatched, "CardMinecraft already Visible on every path");
     }
 
     private static ProbeResult ProbeLoaderInit(ModuleDef module)
     {
         var page = FindType(module, "PCL.PageDownloadInstall");
         var method = FindMethod(page, "LoaderInit");
-        var hasRealLoader = method.Body.Instructions.Any(i => i.Operand is IField f && f.Name == "DlClientListLoader");
+        var instructions = method.Body.Instructions;
+
+        // 2.99.2.0 stopped compiling the restriction flag away: the method now
+        // contains BOTH the closed-download placeholder (then branch) and the
+        // real DlClientListLoader (else branch). Merely seeing the real field
+        // therefore proves nothing; it is present in the untouched original.
+        var hasClosedDownload = instructions.Any(i =>
+            i.Operand is string s &&
+            (s == "关闭下载" || s.Contains("不再提供 MC 下载功能", StringComparison.Ordinal)));
+        if (hasClosedDownload) return new(PatchState.Ready, "closed-download placeholder loader still present");
+
+        var hasRealLoader = instructions.Any(i => i.Operand is IField f && f.Name == "DlClientListLoader");
         if (hasRealLoader) return new(PatchState.AlreadyPatched, "real DlClientListLoader already bound");
 
         var modDownload = module.Find("PCL.ModDownload", false);
@@ -248,8 +322,19 @@ internal static partial class Program
     private static ProbeResult ProbeModpackInstall(ModuleDef module)
     {
         var modpack = FindType(module, "PCL.ModModpack");
+        var entry = modpack.Methods.FirstOrDefault(m => m.Name == "ModpackInstall" && m.MethodSig.Params.Count == 0);
         var install = modpack.Methods.FirstOrDefault(m => m.Name == "ModpackInstall" && m.MethodSig.Params.Count == 3);
-        if (install?.Body is null) return new(PatchState.Missing, "3-arg ModpackInstall missing");
+        if (entry?.Body is null || install?.Body is null) return new(PatchState.Missing, "ModpackInstall overload missing");
+
+        // 2.99.2.0 keeps the real file picker and the ten-target switch in the
+        // binary, but guards both entry points with a runtime HasDeveloperKey
+        // property. The old probes only looked for the removed throw text, so
+        // they mistook the guarded original for an already rebuilt switch.
+        var entryGuard = HasDeveloperKeyGuard(entry);
+        var installGuard = HasDeveloperKeyGuard(install);
+        if (entryGuard || installGuard)
+            return new(PatchState.Ready,
+                $"HasDeveloperKey guard present (entry={entryGuard}, install={installGuard})");
 
         var hasRestriction = install.Body.Instructions.Any(i => i.Operand is string s && s.Contains("为遵守相关法律法规", StringComparison.Ordinal));
         var hasSwitch = install.Body.Instructions.Any(i => i.OpCode == OpCodes.Switch);
@@ -262,8 +347,23 @@ internal static partial class Program
         return new(PatchState.Missing, "ModpackInstall shape mismatch");
     }
 
+    private static bool HasDeveloperKeyGuard(MethodDef method) =>
+        method.HasBody && method.Body.Instructions.Any(i =>
+            (i.OpCode == OpCodes.Call || i.OpCode == OpCodes.Callvirt) &&
+            i.Operand is IMethod m &&
+            m.Name == "get_HasDeveloperKey" &&
+            m.DeclaringType?.FullName == "PCL.ModSecret");
+
     private static ProbeResult ProbeForceFullPackage(ModuleDef module)
     {
+        var latest = FindLatestFullPackageRoute(module);
+        if (latest is not null)
+        {
+            return latest.Kind == FullPackageRouteKind.LatestPatched
+                ? new(PatchState.AlreadyPatched, "updater already skips delta patches and uses the full package")
+                : new(PatchState.Ready, "DownloadLatestPCL delta-patch loop found; full-package fallback reachable");
+        }
+
         try
         {
             var (method, branch) = FindUpdateRoute(module, allowPatched: true);
@@ -317,22 +417,4 @@ internal static partial class Program
         return count;
     }
 
-    private static int CountModifyCardPattern(TypeDef type)
-    {
-        var count = 0;
-        foreach (var method in type.Methods.Where(m => m.HasBody))
-        {
-            var ins = method.Body.Instructions;
-            for (var i = 1; i + 1 < ins.Count; i++)
-            {
-                if (ins[i - 1].OpCode == OpCodes.Callvirt &&
-                    ins[i - 1].Operand is IMethod getter && getter.Name == "get_CardMinecraft" &&
-                    ins[i].OpCode == OpCodes.Ldc_I4_2 &&
-                    ins[i + 1].OpCode == OpCodes.Callvirt &&
-                    ins[i + 1].Operand is IMethod setter && setter.Name == "set_Visibility")
-                    count++;
-            }
-        }
-        return count;
-    }
 }

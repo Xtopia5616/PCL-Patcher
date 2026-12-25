@@ -2,6 +2,11 @@
 
 作者：**Xtopia**（开发协助：DeepSeek）
 
+> **2026-12-25 更新（patcher 1.2.0）**：已适配上游 `2.99.2.0` 正式版（421）与快照版
+> （422）。第 0–11 节保留对 2.99.0.x 的实现与实测记录，其中“RestrictMcDownload 是
+> 编译器折叠的常量”“后续版本通常无需改代码”等结论只适用于当时的构建。2.99.2.0 的
+> 新 IL 形状、门禁迁移、降级事故根因与修复见新增的 **§12**。
+
 > 许可证：[LICENSE](LICENSE)（MIT；PCL 派生文件除外） ·
 > 免责声明：[DISCLAIMER.md](DISCLAIMER.md)
 
@@ -833,3 +838,92 @@ Patcher 只改 code-behind 里对 UI 属性的赋值：
 - 许可与免责：本项目原创代码以 [MIT](LICENSE) 发布（PCL 派生文件除外），完整风险提示见
   [DISCLAIMER.md](DISCLAIMER.md)；补丁后的 PCL 属于修改版，不得再分发。中国大陆的
   游戏出版/进口/运营政策与 PCL 许可限制见该文第 4 节。
+
+## 12. 2.99.2.0 适配与降级修复（2026-12-25，patcher 1.2.0）
+
+### 12.1 两个新构建
+
+| 渠道 | 构建 | 大小 | 原始 SHA-256 |
+|---|---|---|---|
+| 正式版 | 421 | 6,042,624 | `8799c6f7dcfd09f02f3f9c74bcda03740210248798702094bca4c08bbfd8f985` |
+| 快照版 | 422 | 6,047,232 | `e06bbaf5a26d06105bfdafacac8cb9308bdf5725db5010e332d984cf5411add6` |
+
+两者 FileVersion 同为 `2.99.2.0`，七锚点指纹也相同，但字节与渠道不同，profile 分两条。
+新指纹（7 个锚点全命中时）为：
+
+```text
+PCL.PageDownloadLeft::.ctor/0                                      ca191eb64d73ba28
+PCL.PageDownloadInstall::LoaderInit/0                              b72e7fb81e2e1f34
+PCL.ModModpack::ModpackInstall/3                                   86934e28811007d8
+PCL.PageSelectLeft::McFolderListUI/0                               50ae28338eedcf07
+PCL.PageDownloadResourceDetail::InitializeStackResourceVersions/1  5ad3f128f863c19b
+PCL.PageInstanceModDisabled::BtnDownload_Loaded/0                  b8d0ed182ea307bb
+PCL.PageLaunchLeft::RefreshButtonsUI/0                             278163d78b8377b5
+```
+
+与 2.99.0.x 相比第 2/3/5 个已移动（4/7 命中），所以不能靠旧结构指纹。完整源文件
+由官方仓库/官方签名更新配置取得并校验，实测日志构建号为 421 / 422。
+
+### 12.2 运行时 `HasDeveloperKey`：旧限制不再折叠
+
+2.99.2.0 去掉了 `RestrictMcDownload`，多个入口同时编译出 `true/false` 两臂，由
+`PCL.ModSecret::get_HasDeveloperKey` 决定。它把旧 Probe 的否定判断变成假阳性：
+
+```text
+PageDownloadLeft..ctor       原生已无 4 段隐藏（默认 ctor），旧 Probe 的 count==0 => Already
+PageDownloadModify           get_CardMinecraft; call get_HasDeveloperKey; brfalse; ldc.i4.0;
+                             br.s; ldc.i4.2; callvirt set_Visibility
+                             旧 Probe 只找 gets;ldc.i4.2;set 连续三连，count==0 => Already
+PageDownloadInstall.LoaderInit
+                             call ControlInit; call get_HasDeveloperKey; brtrue real
+                             false 臂:"关闭下载" 假 LoaderTask（Action 抛异常） + 回调 + PageLoaderInit + ret
+                             true  臂: ModDownload.DlClientListLoader + 回调 + PageLoaderInit + ret
+                             旧 Probe 只要看见 DlClientListLoader 字段引用 => Already
+```
+
+因此旧 `LooksPatched`（上述三个 Already 的 AND）在**未修改的新版原版**上为真。
+`DetectPatchedSource` 随后把源 exe 当成补丁产物；已知旧 `.bak` 一比对，1.1.3 先因版本
+不同抛错（误导为“源文件已补丁，不能从旧备份重建”），同意 `--allow-downgrade` 或没有
+版本守卫的路径就会从旧 `.bak` 重建，把 2.99.2.0 写回 2.99.0.1。
+
+修复后的 `LooksPatched` 仅作旧产物正向迁移判断，三个条件同时成立：
+
+1. `ModifyCard` 的 CardMinecraft 赋值只有一个站点且所有 Visibility 常量均为 0；
+2. `LoaderInit` 不再含“关闭下载”/“不再提供 MC 下载功能”占位，且真实 loader 字段存在；
+3. `ModpackInstall` 有原生七路 switch，入口与三参方法均无 `get_HasDeveloperKey` 守卫。
+
+已知新版原版由 `exact` 哈希优先判为 original，绝不读取旧备份当 base。`PrepareBackup`
+先比较 `.bak` 哈希：与当前已验证原版不同才刷新为当前 exe 的原子副本。补丁产物与备份
+的构建号或渠道不符时拒绝重建；`--allow-downgrade` 是唯一显式例外。
+
+### 12.3 新形状与对应 IL 操作
+
+| 步骤 | 2.99.2.0 IL / 行为 | 1.2.0 操作 |
+|---|---|---|
+| `DownloadLeftCtor` | 只有 `ldarg.0; call MyPageLeft::.ctor; ldarg.0; ldc.i4.0; stfld PageID; ldarg.0; call InitializeComponent; ret` | 无需操作；Probe `Already`，但不作为整文件已补丁证据 |
+| `ModifyCard` | `PageDownloadModify::LoadInstanceFinished` 的 `get_CardMinecraft` 后是 key 条件，两臂分别 `ldc.i4.0`/`ldc.i4.2`，`ldc.i4.2` 是 `brfalse.s` 的目标 | **原地**改目标指令 OpCode 为 `ldc.i4.0`、Operand=null。不能替换对象，否则分支悬空（实测 `dangling branch`）；两臂都压 0，最终 Visible |
+| `ExtraUiEntries` | 更新提示已是 `"Minecraft 更新提示","确定","下载"`；Mod 禁用按钮已是 `UiHiddenPageDownload && !HiddenForceShow || FrmSelectRight.ShowHidden` 条件；启动空状态已是 settings 条件；`McFolderListUI` 原生无条件插入“导入整合包”；仅资源详情 else 臂仍把安装按钮换成 `Save_Click` 占位 | 只补资源详情。定位 `ldarg.1; callvirt get_Children; ldloc; ldarg.0; ldftn Save_Click; newobj rowCtor; ldnull; ldloc bool; callvirt ToListItem; callvirt Add; pop`，重写为：`TargetResourceType==2` 时 `new MyListItem/ClickEventHandler(null, Install_Click)` + `new MyIconButton/ClickEventHandler(obj, Save_Click)`，否则 `rowCtor(null,Save_Click)`+null；委托 ctor 仍从 `ResourceVersion.ToListItem` 的参数 0/1 签名解析，不能共用同名但不同类型。插入后调用 `CilBody.SimplifyBranches(); OptimizeBranches()`：2.99.2.0 的方法变长，原有短分支在新代码写入时超出 ±127 字节，dnlib 抛 `Target instruction is too far away for a short branch`；`--dry-run` 不触发 dnlib 写盘，曾漏报此问题 |
+| `ModpackInstall` | 三参已含 `ldloc.s 4; switch(10 targets)`，7 个 `InstallPack*` 全在；无参入口也保留 `Dialogs.SelectFile(...).FirstOrDefault()`。守卫：三参 `call get_HasDeveloperKey; brtrue; ldstr; newobj Exception; throw`，无参 `call get_HasDeveloperKey; brtrue; Hint; ret` | 两处 call 指令**原地**改 `ldc.i4.1`（原尺寸更短、分支目标对象不变），`brtrue` 消耗 true 后走真实路径；保留原生 switch/EH。旧 2.99.0.x 的 `PatchModpackSwitch/PatchModpackEntry` 只作遗留分支，新构建不调用 |
+| `LoaderInit` | 见 §12.2 | 探针先找占位/错误字符串；真正重建与旧版同：`ControlInit`，`PageLoaderInit` 直接传 `ModDownload::DlClientListLoader` 与回调 `_Lambda$__R3-5`（或等价的 R3-4），不再构造假 `LoaderTask`。字段从三个同类型 loader 中按名字 `DlClientListLoader` 精确取 |
+| `CurseForgeMirror` | 唯一 `ModNet.SendRequest(string,HttpMethod,object,Dictionary<string,string>,bool,int,Encoding,Nullable<int>)` 共 8 参；`api.curseforge.com` 仍由 `DlModRequest` 使用，但搜索路径可直达 SendRequest | 按方法名+首参 string 唯一重载定位（兼容旧 7 参），入口 prologue 仍 `ldarg.0; ldstr api.curseforge.com; ldstr mirror; callvirt String::Replace; starg param0`。运行时外层 `NetRequestByClient` 日志打印改写前 URL，实际 SendRequest 的参数已被替换；检查产物 IL prologue 可确认 |
+| `ForceFullPackage` | 新 `ModSecret.DownloadLatestPCL(BuildTypes,LoaderBase)`：遍历 `PatchUrls` 的 JToken；迭代体中 `ldloc.s current; stloc.s current; ldloc.s baselineVersion; brtrue.s loopBody; leave.s fullBlock`；失败/无 baseline 跳到 `Update.zip` 完整包并读 `DownloadUrls` | 把 `PatchUrls` 与 `leave` 目标之间的基线 `ldloc` 原地改成 `ldnull`。`brtrue` 消耗 null 走原 `leave.s fullBlock`；不新增分支目标，不触发最大栈重算失败，不改变 EH。旧 `UpdateMark/StartsWithF` 定位保留服务 2.99.0.x。新版本身就自带 404 后回退完整包，本补丁省掉必然失败的增量尝试，保证走完整包 |
+| `DisableSelfUpdate` | `UpdateStart(bool Silent)` 私有静态 | `--no-update` 时把方法体替换为单条 `ret` 的 stub；补丁后重新加载校验 |
+
+### 12.4 发布与实机结果
+
+- 1.2.0 构建产物：`PclPatcher.exe` 38,290,196 字节 SHA-256 `8afe61639f1722232e9b2ce3b646d3f7352d02ef66e1cb4bec675ea39c07a326`；
+  GUI 40,151,040 字节 SHA-256 `765b683b5465636fb310de304e08050387c625ed0cdd8614f84e6f8bd06faac5`。
+  本机 SDK 只有 11.0.101，`global.json` 改用 `rollForward: latestMajor` 后 `build.ps1`
+  可直接成功；net48 GUI 清单仍为 `requireAdministrator`。
+- 正式版真实安装从 421 原版 + 过期 0.1 备份原地补丁，输出
+  `699eb4cfcb250c2eadfd3d26b717e59bce0c6f46a33ca12c1ad228572eb11baf`，备份刷新为
+  `8799c6f7…`。真实启动日志 `程序版本：正式版 2.99.2.0 (421)`，打开下载页显示完整入口并正常关闭。
+- 快照版真实安装升级到官方 422 原版 `e06bbaf5…` 后补丁，输出
+  `34e16c783522dd7b9a6c9420aac37c22eee04b8dbb3a8c2812bee2fc38849d5b`，备份刷新为
+  `e06bbaf5…`。哈希相同的隔离副本实机日志 `程序版本：快照版 2.99.2.0 (422)`；
+  下载→整合包实际列出 Modrinth/CurseForge 各 40 条；打开详情并展开版本 `26.4.1` 正常
+  显示两条可安装项（验证双委托修复）；联机页显示两个入口与改写后的停服提示；无节点点
+  创建房间出现“联机出错：未填写自定义节点”且进程存活。未出现本工具引入的 JIT/类型异常。
+- 测试副本与完整记录不入库：`.test/` 被 `.gitignore` 排除；不随仓库分发任何 PCL 原版或
+  补丁后二进制。`HasDeveloperKey` 运行时门禁意味着未来构建即使 7 个锚点同名也不保证
+  可直接补丁，必须重新验证并把确切哈希加入 `Profiles.cs`。

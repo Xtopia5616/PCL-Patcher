@@ -50,41 +50,42 @@ internal static partial class Program
     // ---------------------------------------------------------------------
     private static int PatchModifyCard(ModuleDef module)
     {
-        var type = FindType(module, "PCL.PageDownloadModify");
+        var sites = FindCardVisibilitySites(module);
+        if (sites.Count != 1)
+            throw new InvalidOperationException($"PageDownloadModify CardMinecraft shape changed: found {sites.Count} site(s)");
+
+        var site = sites[0];
         var changed = 0;
-
-        foreach (var method in type.Methods.Where(m => m.HasBody))
+        if (site.Constants.Count == 0)
+            throw new InvalidOperationException("PageDownloadModify CardMinecraft visibility value not recognised");
+        var ins = site.Method.Body.Instructions;
+        for (var i = site.GetterIndex + 1; i < site.SetterIndex; i++)
         {
-            var ins = method.Body.Instructions;
-            for (var i = 1; i + 1 < ins.Count; i++)
+            if (ins[i].OpCode == OpCodes.Ldc_I4_2 ||
+                (ins[i].OpCode == OpCodes.Ldc_I4 || ins[i].OpCode == OpCodes.Ldc_I4_S) &&
+                ins[i].Operand is int value && value == 2)
             {
-                if (ins[i - 1].OpCode != OpCodes.Callvirt ||
-                    ins[i - 1].Operand is not IMethod getter ||
-                    getter.Name != "get_CardMinecraft") continue;
-                if (ins[i].OpCode != OpCodes.Ldc_I4_2) continue;
-                if (ins[i + 1].OpCode != OpCodes.Callvirt ||
-                    ins[i + 1].Operand is not IMethod setter ||
-                    setter.Name != "set_Visibility") continue;
-
-                ins[i] = OpCodes.Ldc_I4_0.ToInstruction();
+                // Mutate in place: the conditional form branches directly to
+                // this instruction, so replacing the object would dangle it.
+                ins[i].OpCode = OpCodes.Ldc_I4_0;
+                ins[i].Operand = null;
                 changed++;
             }
         }
 
-        if (changed != 1)
-            throw new InvalidOperationException($"PageDownloadModify CardMinecraft shape changed: patched {changed} site(s)");
+        if (changed == 0) return 0;
 
+        SetMaxStack(site.Method.Body);
         return changed;
     }
 
     private static void VerifyModifyCard(ModuleDef module)
     {
-        var type = FindType(module, "PCL.PageDownloadModify");
-        var found = type.Methods.Where(m => m.HasBody)
-            .SelectMany(m => m.Body.Instructions)
-            .Any(i => i.OpCode == OpCodes.Ldc_I4_0);
-
-        if (!found) throw new InvalidOperationException("CardMinecraft visibility was not patched");
+        var sites = FindCardVisibilitySites(module);
+        if (sites.Count != 1)
+            throw new InvalidOperationException($"CardMinecraft visibility site count changed: {sites.Count}");
+        if (sites[0].Constants.Count == 0 || sites[0].Constants.Any(v => v != 0))
+            throw new InvalidOperationException("CardMinecraft still has a non-Visible path");
     }
 
     // ---------------------------------------------------------------------
@@ -302,6 +303,11 @@ internal static partial class Program
 
             for (var k = 0; k < replacement.Count; k++) ins.Insert(start + k, replacement[k]);
             for (var k = 0; k < 9; k++) ins.RemoveAt(start + replacement.Count);
+            // 2.99.2.0 grew this method enough that a pre-existing short branch
+            // can no longer reach its target once the install/save handlers are
+            // expanded. Normalize the branch sizes before dnlib writes the body.
+            body.SimplifyBranches();
+            body.OptimizeBranches();
             SetMaxStack(body);
             return 1;
         }

@@ -1,7 +1,14 @@
 # PCL 版本清单与适配状态（下载限制之后）
 
-> 整理时间：2026-10-30。范围：2.99.0.0 起“不再提供 MC 下载”的**正式版**，以及
-> 与之并行的**快照版（快照版渠道）**。社区版（PCL CE）是另一条版本线，见文末。
+> 初版整理：2026-10-30；**最新增补：2026-12-25**。范围：2.99.0.0 起“不再提供 MC
+> 下载”的**正式版**，以及与之并行的**快照版（快照版渠道）**。社区版（PCL CE）是另一条
+> 版本线，见文末。
+>
+> **当前最新结论（2026-12-25）**：正式版为 `2.99.2.0`（构建 421，源文件 SHA-256
+> `8799c6f7dcfd09f02f3f9c74bcda03740210248798702094bca4c08bbfd8f985`），快照版同为
+> `2.99.2.0`（构建 422，源文件 SHA-256 `e06bbaf5a26d06105bfdafacac8cb9308bdf5725db5010e332d984cf5411add6`）。
+> 两者均已收录为 `exact` 并实机验证；2.99.0.x 的旧结论保留为
+> 历史记录。最新适配、降级事故的根因与修复见 §4.7。
 
 ## 1. 结论：两个正式版 + 快照版渠道
 
@@ -69,8 +76,9 @@ PCL 的启动日志会把构建号写在版本后面，这是判断“谁更新�
 0.0（这正是 §4.5 要处理的失配）。
 
 快照版渠道只在赞助者身份下推送，是否有比 416 更新的快照只能用 PCL 的
-「更多 → 关于与鸣谢 → 检查更新」在线确认；公开仓库最新提交仍是 2026-10-24 的
-`93ede5d`（2.99.0.1 正式版），没有比它更新的公开二进制。
+「更多 → 关于与鸣谢 → 检查更新」在线确认；公开仓库在 2026-10-30 时最新提交仍是
+`93ede5d`（2.99.0.1 正式版）。这一段是当时记录；截至 2026-12-25 已有 2.99.2.0
+正式版 421 与快照版 422，见 §4.7。
 
 
 ## 2. 已归档的文件
@@ -241,8 +249,10 @@ PCL 自己在 2026-10-30 08:53 把本机从 `快照版 2.99.0.0 (414)` 更新到
 | `PCL\Log1.txt` | `程序版本：快照版 2.99.0.1 (416)`，0 次“法律法规” |
 | 网络 | 沙箱内 TLS 取不到列表，日志是 `你的网络环境不佳` 一类错误，与“合规拦截”区分明显 |
 
-> `Profiles.cs` 里 416 与 415 的 7 个锚点指纹完全相同，因此新版本既可以由结构指纹
-> 自动适配，也已被收录成 `exact`。下一个快照若只改非锚点代码，仍然不需要改代码。
+> `Profiles.cs` 里 416 与 415 的 7 个锚点指纹完全相同，因此这一对可以由结构指纹
+> 认出来，也都已被收录成 `exact`。当时据此推论“下一个快照只改非锚点代码仍不需要改
+> 代码”；**该推论已被 2.99.2.0 推翻**：新版的补丁形状与运行时门禁一起变化，7 个锚点
+> 也只命中 4 个。详见 §4.7。
 
 
 ### 4.6 整合包详情页崩溃：两个同名 `ClickEventHandler`（2026-10-30）
@@ -290,6 +300,109 @@ PCL 自己在 2026-10-30 08:53 把本机从 `快照版 2.99.0.0 (414)` 更新到
 （`Save_Click`）；写盘后重新加载的 `Verify` 也断言这一点。该路径需要在有外网的桌面会话里
 才能真正点开（沙箱进程 TLS 握手失败，`安全包中没有可用的凭证`），所以本条的实机复现留给
 用户侧；IL 与委托类型已经由 `--probe` / `--dry-run` 覆盖。
+
+### 4.7 2.99.2.0 适配与“升级后再补丁变回旧版”修复（2026-12-25）
+
+#### 4.7.1 当前最新构建与官方来源
+
+| 渠道 | 版本 / 构建 | 大小（字节） | 原始文件 SHA-256 | 来源 |
+|---|---|---|---|---|
+| 正式版 | `2.99.2.0` / 421 | 6,042,624 | `8799c6f7dcfd09f02f3f9c74bcda03740210248798702094bca4c08bbfd8f985` | 上游 `Meloong-Git/PCL` `main`/tag `2.99.2.0`（提交 `7076393`，2026-12-20）根目录 `最新正式版.zip` |
+| 快照版 | `2.99.2.0` / 422 | 6,047,232 | `e06bbaf5a26d06105bfdafacac8cb9308bdf5725db5010e332d984cf5411add6` | PCL 官方签名配置 `ServerConfig`（Version 1009，`Update.Snapshot.VersionCode=422`、`TargetExeSha256=e06bba…`）；`http://pcl.meloong.com/update/Snapshot.zip{CDN}` 签名下载，完整包 2,706,537 字节，SHA-256 `3cd6eff18ba05f32712499543fe7bf7b2dc0f5ffba3442b157e21791fdef2d5d` |
+
+实测启动日志分别是 `程序版本：正式版 2.99.2.0 (421)` 与
+`程序版本：快照版 2.99.2.0 (422)`。两者 `FileVersion` 都是 `2.99.2.0`，渠道、构建号
+和字节哈希均不同。官方配置在本机续期 404 时，按 PCL 的公开 CDN 签名格式（MD5 路径 +
+时间戳 + nonce + `PCL2Server`）向 `pcl.meloong.com` 签名取到了完整包；原始副本与校验值
+在工作区 `.test/session-20261225/`（不入库）。
+
+#### 4.7.2 用户实际遇到的事故与根因
+
+现场日志（`D:\Minecraft\PCL\Log5..1.txt`）复原：
+
+```text
+12-24 18:29:08  正式版 2.99.2.0 (421)          PCL 自更新完成
+12-24 18:30:12  正式版 2.99.0.1 (415)          版本号从 421 降低到 415  ← 补丁后反而变旧
+12-24 18:30:22  D:\Minecraft\Plain Craft Launcher 2.exe 被重新写成 6,042,624 字节
+12-24 18:30:26  正式版 2.99.2.0 (421)          用户再次更新回来
+```
+
+事故后的文件状态：exe 是未修改的 2.99.2.0 原版 `8799c6f7…`，`.bak` 却是 2.99.0.1 原版
+`0db34e19…`；这正是“新原版 exe + 旧一代备份”。1.1.3 在本机 `--dry-run` 会误报
+`source is patched (2.99.2.0) but …bak is a different build (2.99.0.1)`；旧分支若被用户
+确认 `--allow-downgrade`（或旧版本没有版本守卫）就会以旧 `.bak` 为 base 重建，产出旧版。
+
+根因有三层，不能只补哈希：
+
+1. **锚点确实变了**：2.99.2.0 相对 2.99.0.1 的 7 个指纹只命中 4 个，`LoaderInit`、
+   `ModpackInstall`、`InitializeStackResourceVersions` 三个都改了。
+2. **门禁从编译期常量变成运行时属性**：旧版 `RestrictMcDownload=True` 被编译器直接
+   折叠；新版 `ModSecret.HasDeveloperKey` 是属性，本体同时保留“限制分支”和“真实分支”。
+3. **`LooksPatched` 是负状态/弱形状启发式**：旧实现把
+   `ProbeDownloadLeftCtor==Already && ProbeModifyCard==Already && ProbeLoaderInit==Already`
+   当成“本工具打过的补丁”。未修改的 2.99.2.0 上三项恰好全为真：
+   - 新版 `PageDownloadLeft..ctor` 原生就不再有 4 段隐藏，`count==0` 被当成已补丁；
+   - `CardMinecraft.Visibility` 改成带 `HasDeveloperKey` 的分支，旧的直接三段匹配数到 0；
+   - `LoaderInit` 的 else 分支原生就引用真实 `DlClientListLoader`，旧 Probe 只看字段存在。
+
+   于是精确指纹虽正确报 `unknown`，`LooksPatched` 却把原版判成补丁产物；再结合已知
+   旧 `.bak` 就触发误判/降级。**“某个 Probe 已满足”只能说明该站点无需再改，永远不能
+   证明整份文件经过本工具处理；指纹相同也只是启发式，不是兼容性证明。**
+
+#### 4.7.3 1.2.0 的适配改动
+
+| 步骤 | 2.99.2.0（421/422 同一形状）实际变化 | 适配做法 |
+|---|---|---|
+| `DownloadLeftCtor` | 新版原生只有 `PageID=Default` + `InitializeComponent`，没有隐藏语句 | 不再需要改；结论仅作站点状态，不参与“已打补丁”推断 |
+| `ModifyCard` | `get_CardMinecraft; call get_HasDeveloperKey; brfalse; ldc.i4.0; br; ldc.i4.2; set_Visibility` | 在原对象上把 `ldc.i4.2` 改成 `ldc.i4.0`（两条路径都 Visible）；因分支以该指令为目标，不能替换指令对象 |
+| `ExtraUiEntries` | 更新提示“下载”、Mod 禁用页按钮、启动页空状态、导入整合包四项新版原生已是目标形状；只剩资源详情安装按钮仍按 key 隐藏 | 逐站点 Probe 只补 `PageDownloadResourceDetail.InitializeStackResourceVersions`。插入安装/另存双委托后把 `SimplifyBranches()+OptimizeBranches()` 归一化，否则新版方法更长，dnlib 写盘时报 short branch 超距。委托仍从 `ToListItem` 签名取 `MyListItem/ClickEventHandler`（安装）与 `MyIconButton/ClickEventHandler`（另存） |
+| `ModpackInstall` | 新版不再是“throw 顶掉整个 switch”：无参入口与三参方法各有一个 `HasDeveloperKey` 守卫，原生选择器、`switch` 和七个 `InstallPack*` 全在 | 只原地把两处 `call get_HasDeveloperKey` 改成 `ldc.i4.1`（`brtrue` 自行弹掉 bool）；保留原生 switch 与异常处理。旧的“重建 switch/入口”代码仅服务 2.99.0.x |
+| `LoaderInit` | 方法内同时存在 `HasDeveloperKey=false` 的“关闭下载”假 `LoaderTask`（抛异常）和 `true` 分支的真实 `DlClientListLoader` | 先识别“关闭下载”/“不再提供 MC 下载功能”占位任务为未补丁；再重建为只绑定真实 `ModDownload.DlClientListLoader`，字段按名称精确选取 |
+| `CurseForgeMirror` | `ModNet.SendRequest` 从 7 参数变为 8 参数（末尾多 `Nullable<int>`），仍是唯一同名方法且 URL 是 arg0 | 不再写死 `/7`，按名称+首参 string 定位唯一重载；原入口 `string.Replace` prologue 继续把 `api.curseforge.com` 改写为 `mod.mcimirror.top/curseforge` |
+| `ForceFullPackage` | `UpdateMark`/`StartsWithF` 分支整个消失。新 `DownloadLatestPCL` 先枚举 `PatchUrls`（URL 含本地 exe MD5），失败才走 `DownloadUrls` 完整包 | 在 `PatchUrls` 枚举循环的基线版本加载处把 `ldloc` 原地改为 `ldnull`：后面的 `brtrue` 消费 null 为假，直接执行编译器原有的 `leave` 到完整包块。不新增分支/EH 边界，最大栈可计算；补丁后的 exe 不再浪费一次必 404 的增量尝试。仅跳过增量，回退 `DownloadUrls` 的原逻辑不变 |
+| `DisableSelfUpdate` | `UpdateStart(bool Silent)` 仍存在 | `--no-update` 仍把它 stub 成 `ret`，已验证 |
+| 身份/备份 | 旧启发式把新版原版误判为补丁 | `LooksPatched` 改为三个正向条件同时成立：`ModifyCard` 无 Collapsed 路径、`LoaderInit` 无“关闭下载”占位且引用真实 loader、`ModpackInstall` 有 switch 且两处 key 守卫已解除。另校验 `.bak` 的版本**和渠道**都与补丁源一致才默认重建；否则只接受显式 `--allow-downgrade` |
+| 指纹表 | 新版 7 个指纹为 `ca191eb64d73ba28`、`b72e7fb81e2e1f34`、`86934e28811007d8`、`50ae28338eedcf07`、`5ad3f128f863c19b`、`b8d0ed182ea307bb`、`278163d78b8377b5`；正式/快照相同 | `Profiles.cs` 新增 2.99.2.0 正式版与快照版两条 `exact`，均标已验证 |
+
+#### 4.7.4 两个真实安装的升级与补丁结果
+
+操作前把旧文件归档到 `.test/session-20261225/installed-before/`（含 1.1.3 GUI 与旧
+补丁快照），然后使用最终发布的 `dist/PclPatcher.exe`（1.2.0）：
+
+| 安装 | 升级/补丁前 | 动作 | 最终文件 |
+|---|---|---|---|
+| 正式版 `D:\Minecraft\Plain Craft Launcher 2.exe` | exe=`8799c6f7…`（PCL 已自更新到 421，未补丁）；`.bak`=`0db34e19…`（0.1，已过期） | 直接原地补丁；确认日志 `refreshing stale backup` | 补丁产物 6,033,920 字节，SHA-256 `699eb4cfcb250c2eadfd3d26b717e59bce0c6f46a33ca12c1ad228572eb11baf`；`.bak` 刷新为 `8799c6f7…`（2.99.2.0 原版） |
+| 快照版 `D:\PCL_Snapshot\Plain Craft Launcher 2.exe` | exe=`ba320da6…`（旧 2.99.0.1 快照 416 的补丁产物）；`.bak`=`2749aa5d…`（旧快照原版） | 用官方签名配置指向的 422 完整包解出的原版 `e06bbaf5…` 替换 exe（等同 PCL 自更新覆盖），旧 `.bak` 保留为过期备份；再原地补丁 | 补丁产物 6,038,528 字节，SHA-256 `34e16c783522dd7b9a6c9420aac37c22eee04b8dbb3a8c2812bee2fc38849d5b`；`.bak` 刷新为 `e06bbaf5…`（2.99.2.0 快照原版） |
+| 桌面快捷方式所用 GUI `D:\SingleFiles\PclPatcher.Gui.Net48.exe` | 1.1.3，SHA-256 `22915ab2…` | 替换构建产物 | 1.2.0，40,151,040 字节，SHA-256 `765b683b5465636fb310de304e08050387c625ed0cdd8614f84e6f8bd06faac5` |
+
+#### 4.7.5 验证记录（2026-12-25）
+
+- **构建**：`pwsh .\build.ps1` 成功；CLI 38,290,196 字节 SHA-256
+  `8afe61639f1722232e9b2ce3b646d3f7352d02ef66e1cb4bec675ea39c07a326`，GUI
+  40,151,040 字节。两者 FileVersion `1.2.0.0`；GUI 清单仍 `requireAdministrator`。
+  `global.json` 的 `rollForward` 调为 `latestMajor`，让本机只有 SDK 11.0.101 时文档里的
+  `build.ps1` 也能构建 net10.0 目标与 net48 GUI。
+- **身份/备份回归（副本）**：2.99.2.0 正式、快照原版加各自过期旧 `.bak` 均被识别为
+  `exact`；`--probe` 不再显示 `patched`；`--dry-run` 完整列出补丁步骤、`fp : all 7 known method fingerprints match`，不写盘且备份哈希不变。真正原地补丁后 `.bak` 等于当前
+  原版，exe 等于上表产物；对已补丁副本再执行 `--no-update` 会先从新 `.bak` 重建，产出
+  `5ddb99cb…`（正式版实验值），`.bak` 保持 `8799c6f7…` 原样。旧的 416 补丁快照（含旧
+  备份）仍被正向探针认成可重打，未被新规则误杀。
+- **真实正式版实机**：最终安装 exe 启动，`PCL\Log1.txt` 写
+  `程序版本：正式版 2.99.2.0 (421)`；标题栏为 启动 / 下载 / 联机 / 设置 / 更多；打开
+  “下载”出现“原版游戏”及 Mod、整合包、数据包、资源包、光影包、地图等完整入口，无
+  “不再提供 MC 下载功能”拦截；正常关闭返回 `Success`。网络侧仅上游 LiteLoader 官方源
+  500/失败后自动回退 BMCLAPI，与应用补丁无关。
+- **最终快照产物副本实机**（与真实安装产物哈希同为 `34e16c78…`）：日志
+  `程序版本：快照版 2.99.2.0 (422)`；标题栏五个页签均正常；下载页显示原版游戏 +
+  社区资源；打开整合包列表实际返回 Modrinth 40 条与 CurseForge 40 条；点开
+  “Fabulously Optimized”版本详情再展开 `26.4.1`，两条可安装版本正常渲染，无
+  `InvalidCastException`；联机页显示创建/加入房间与已改写的 EasyTier 自建节点提示；
+  未填写自定义节点点“创建房间”弹出红色“联机出错：未填写自定义节点”，进程继续响应。
+  运行日志无本工具引入的 `InvalidProgramException`/`InvalidCastException`，仅上游
+  LiteLoader 官方源的网络错误自动回退。CurseForge 改写后的 `SendRequest` prologue 在
+  重载后的产物中已由 `Verify` 与 IL dump 确认。
+- **边界**：2.99.2.0 的 `HasDeveloperKey` 门禁与更新器流程已变，未来新版本不能仅凭“7
+  个锚点仍相同”推定可补丁；必须核对确切哈希、跑 Probe/写盘 Verify 并实机验证后收录。
 
 ## 5. 社区版（PCL CE）
 

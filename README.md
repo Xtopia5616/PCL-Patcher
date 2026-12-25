@@ -161,7 +161,7 @@ GUI 的 `Assets` 不单独存图：图标统一来自 `assets/icon/`，通过链
 
 | 用途 | 要求 |
 |---|---|
-| 构建 | Windows 10/11 x64、.NET SDK 10.0.400+（`global.json` 固定 10.0.403） |
+| 构建 | Windows 10/11 x64、.NET SDK 10.0.400+（`global.json` 首选 10.0.403，`rollForward: latestMajor` 允许用更高的已安装 SDK 构建） |
 | GUI 编译 | 本机安装 PCL，默认 `D:\Minecraft\Plain Craft Launcher 2.exe` |
 | GUI 运行 | .NET Framework 4.8（Windows 10/11 自带） |
 | 补丁目标 | PCL 2.99.0.0+（正式版与快照版，见 `Profiles.cs` 与 [VERSIONS.md](VERSIONS.md)） |
@@ -313,9 +313,10 @@ GUI 默认以管理员权限启动（`app.manifest` 的 `requireAdministrator`�
 
 ## 已验证构建
 
-下面四个哈希都已在实机上打过补丁并启动检查过，**不用再试**：源文件 SHA-256 一致就说明
-这个构建可用（GUI「关于」页与 `PclPatcher --profiles` 也会标成已验证）。比这四份更新的
-快照如果结构没变，会由结构指纹自动适配；锚点变了才需要 `--adopt` 重新收录。
+下面六个哈希都已在实机上打过补丁并启动检查过，**不用再试**：源文件 SHA-256 一致就说明
+这个构建可用（GUI「关于」页与 `PclPatcher --profiles` 也会标成已验证）。这只是确切构建的
+结论，**不是对更新版本的兼容承诺**：2.99.2.0 相对 2.99.0.1 移动了 3/7 个锚点，并把常量
+`RestrictMcDownload` 改成了运行时 `HasDeveloperKey` 检查，旧版 patcher 因此会误判与漏改。
 
 | 构建 | 大小（字节） | 源文件 SHA-256 | 补丁后 SHA-256 | 已验证内容 |
 |---|---|---|---|---|
@@ -323,6 +324,8 @@ GUI 默认以管理员权限启动（`app.manifest` 的 `requireAdministrator`�
 | `2.99.0.0` 快照版（构建 414） | 5,985,280 | `5b64d6d540c376390470cea3ab99d47661e8bca81be2ba647ea83e7d2e9428fa` | `6bb73c76…dafb3c3b9` | 下载页、联机页签、日志 0 次“法律法规” |
 | `2.99.0.1` 正式版（构建 415） | 6,013,952 | `0db34e19d9eeb6d496d20fabe786ec16bbd36ba6b0ccdc8d29cb7e909c114397` | `96974c42…89a1ea84` | 与 `2.99.0.0` 相同的冒烟项 |
 | `2.99.0.1` 快照版（构建 416） | 6,019,072 | `2749aa5de361ff35a857dd0ca6ba4b0c8aecaa68fedeac413f54ce3899dba453` | `b2ee11de…9dfa0c28`（`--no-update`） | 升级后直接补丁：下载页、联机页签、备份被刷新 |
+| `2.99.2.0` 正式版（构建 421） | 6,042,624 | `8799c6f7dcfd09f02f3f9c74bcda03740210248798702094bca4c08bbfd8f985` | `699eb4cfcb250c2eadfd3d26b717e59bce0c6f46a33ca12c1ad228572eb11baf` | 下载页（原版游戏 + 社区资源列表）、联机页签与未填节点拦截、整合包详情展开；升级后的旧 `.bak` 刷新为新版原版 |
+| `2.99.2.0` 快照版（构建 422） | 6,047,232 | `e06bbaf5a26d06105bfdafacac8cb9308bdf5725db5010e332d984cf5411add6` | `34e16c783522dd7b9a6c9420aac37c22eee04b8dbb3a8c2812bee2fc38849d5b` | 同上，另验证创建房间在未填写节点时弹提示并中止；合并包列表 40 条真实结果 |
 
 > **1.1.1 修复**：资源详情页“另存为”图标按钮此前被绑定成列表项的
 > `MyListItem/ClickEventHandler`，与 `MyIconButton.Click` 期望的类型不是同一个（虽然名字
@@ -330,54 +333,63 @@ GUI 默认以管理员权限启动（`app.manifest` 的 `requireAdministrator`�
 > 现在按 `ToListItem` 的签名分别构造两个委托，并在 `Probe`/`Verify` 里断言类型；旧产物
 > 可用 `--force` 原地修复。详见 [VERSIONS.md](VERSIONS.md) §4.6。
 
+> **1.2.0（2026-12-25）**：适配 `2.99.2.0` 正式版（421）与快照版（422 构建）。
+> 旧版对“已打补丁”的判断在未修改的 `2.99.2.0` 上也为真，导致它在原版被 PCL 自更新后
+> 误信旧 `.bak`、甚至把启动器重新打回 `2.99.0.1`。现在只有多个必选补丁形状**同时为正**
+> 才认定为补丁产物；已知新版原版一律优先以源文件为基准，并刷新过期备份。实测与原因见
+> [VERSIONS.md](VERSIONS.md) §4.7。
+
 来源、构建号与逐项实测记录见 [VERSIONS.md](VERSIONS.md)；`--adopt` 收录的外部构建默认
 标为“待验证”，不会有这个标记。
 
 ## 版本适配
 
 受支持版本表在 `src/PclPatcher/Profiles.cs`：`版本 + 渠道 + SHA-256 + 7 个方法指纹`。
-GUI 会通过 `PclPatcher --profiles` 自动跟随，新增版本无需改 UI。
+GUI 通过 `PclPatcher --profiles` 自动跟随，新增已验证构建不需要改 UI。
 
-**正式版与快照版分开记**：快照版和正式版共用数字版本号（快照版日志是
-`快照版 2.99.0.0`，`FileVersion` 仍是 `2.99.0.0`），所以 profile 多了 `Channel`
-字段，渠道由启动器写在程序集里的 `快照版 2.99.0.0` / `正式版 2.99.0.0` 文本识别。
+**正式版与快照版分开记**：两者共用数字 `FileVersion`（例如正式版 421 与快照版 422
+都写 `2.99.2.0`），所以 profile 的 `Channel` 与原始字节哈希都是身份的一部分。渠道由
+启动器写在程序集里的 `快照版 2.99.2.0` / `正式版 2.99.2.0` 文本识别。
 
-构建身份按三段判定，**后续快照版通常不需要改任何代码**：
+构建身份按三段判定：
 
-| 顺序 | 判据 | 结果 | 需要 `--force` |
+| 顺序 | 判据 | 结果 | 说明 |
 |---|---|---|---|
-| 1 | SHA-256 命中 profile | 精确匹配 | 否 |
-| 2 | 7 个锚点指纹全部命中 | 结构匹配（快照重建走这里） | 否 |
-| 3 | 都不命中 | 未知构建 | 是，或先 `--adopt` 收录 |
+| 1 | SHA-256 命中 profile | `exact`，已验证原版 | 唯一承诺“可正常 Patch”的身份 |
+| 2 | 7 个锚点指纹**全部**命中 | `structural` | 只是未收录构建的启发式尝试；非锚点代码变了仍可能失败，必须逐项 Probe/Verify，新版本应实机验证后收进 profile |
+| 3 | 都不命中 | `unknown` | 需要 `--force`，或先 `--adopt` 收录；`--allow-downgrade` 不会把未知原版当成补丁产物 |
 
-第 2 段照样跑全部 `Probe`、写盘前后两轮 `Verify` 与全模块 IL 校验，所以“跳过哈希”
-不等于“跳过检查”。GUI 对未收录构建会先调 `PclPatcher --identify`，结构匹配时直接
-显示“2.99.0.0 快照版（结构匹配）”，不需要勾选“允许未知版本”。
+**为什么不能只看“特征没变”**：2.99.2.0 的 7 个锚点只命中旧的 4 个：`LoaderInit`、
+`ModpackInstall`、`InitializeStackResourceVersions` 都变了，另外新增了运行时门禁
+`ModSecret.HasDeveloperKey`。更早的 patcher 还把“某个步骤已是目标形状”当成整份文件
+已打补丁的证据，而未修改的 2.99.2.0 恰好有三处原生就是该形状，于是误判。
 
-**PCL 自更新之后**：检查更新会原地替换 exe，`.bak` 仍是上一代的原版，本机于是处于
-“新官方 exe + 旧 `.bak`”的状态（快照 0.0 → 0.1 就是这样）。这不会被误判成“已补丁”：
-结构指纹先认出新的官方构建，第一次补丁时旧备份被判定为过期并刷新
-（`backup : refreshing stale backup`）。如果源文件确实已补丁而 `.bak` 版本更旧
-（旧 patcher 留下的状态），patcher 会拒绝重打并提示放回对应版本，只有
-`--allow-downgrade` 才接受降级——无论哪条路径，都不会静默把启动器换回旧版本。
+**PCL 自更新之后（1.2.0 修复）**：PCL 检查更新会原地替换 exe，同目录 `.bak` 仍是上一
+代原版，于是出现“新原版 exe + 旧 `.bak`”。已知原版由 SHA-256 直接 `exact` 命中，以源
+文件为基准，不读取旧备份作为待重打 base；写盘前把过期 `.bak` 刷新为当前原版，再替换
+exe（日志 `backup : refreshing stale backup`）。若源文件是旧 patcher 真正打过的补丁产
+物，识别要求 `ModifyCard` 已改为 Visible、`LoaderInit` 已去掉“关闭下载”占位任务、
+`ModpackInstall` 的入口与分发 switch 已解除门禁，三者同时为正；仅“哈希与备份不同”或
+单个 Probe 为 `AlreadyPatched` 都不算。版本或渠道与备份不一致时拒绝重打，只有显式
+`--allow-downgrade` 才接受降级。
 
-锚点真的移动时，一条命令收录（无需重新编译，GUI 立即生效）：
+版本未收录、锚点移动时先打印并人工实机验证，再收录进 `Profiles.cs`；临时收录命令：
 
 ```powershell
 .\dist\PclPatcher.exe "新的 PCL.exe" --adopt          # 打印渠道/哈希/指纹/Probe 矩阵/C# 条目
 .\dist\PclPatcher.exe "新的 PCL.exe" --adopt --save   # 写入 %LOCALAPPDATA%\PclPatcher\profiles.tsv
 ```
 
-更省事的一键流程（识别 → 试运行 → 原地补丁；锚点移动时加 `-Adopt` 先收录）：
+已收录构建的一键流程（识别 → 试运行 → 原地补丁）：
 
 ```powershell
 pwsh .\scripts\adapt_new_pcl.ps1 "新的 PCL.exe" -DryRun   # 只看结论
-pwsh .\scripts\adapt_new_pcl.ps1 "新的 PCL.exe"           # 原地补丁（自动 .bak，默认禁用自更新）
-pwsh .\scripts\adapt_new_pcl.ps1 "新的 PCL.exe" -Adopt    # 先收录再补丁
+pwsh .\scripts\adapt_new_pcl.ps1 "新的 PCL.exe"           # 原地补丁（自动 .bak；脚本默认加 --no-update）
+pwsh .\scripts\adapt_new_pcl.ps1 "新的 PCL.exe" -KeepUpdate   # 保留自更新（ForceFullPackage 走完整包）
 ```
 
 已归档的官方版本、来源提交、SHA-256、快照版验证结论见 [VERSIONS.md](VERSIONS.md)，
-实现细节见 [PCL-PATCHER.md](PCL-PATCHER.md) 的「2.2 快照版与后续版本的自动适配」。
+实现细节见 [PCL-PATCHER.md](PCL-PATCHER.md) 的「12. 2.99.2.0 适配与降级修复」。
 
 未知且结构也不匹配的版本默认拒绝写入；可先用 `--dry-run` 观察每个步骤的 `Ready /
 Already / Missing`，或用 `--force` 强制尝试（仍会逐项 Probe/Verify，但可能产出
