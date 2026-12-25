@@ -1063,7 +1063,18 @@ WPF GUI 的 UIA 自动化点击「关于」→「检查更新」→「立即更�
   HTTP 404」，旧进程、旧哈希不变，无部分文件，错误框可关闭且可继续检查。
 - 负例 A/B 均验证更新失败不会退出当前 GUI、不会留下伪装成新版的文件，也不会吞掉错误。
 这些测试只在 `.test/` 的隔离副本与本机 `%LOCALAPPDATA%\PclPatcher` 中进行，不发布临时提权
-豁免或回环测试二进制。正式版对真实 GitHub 的最终下载验证记录见发布回复。
+豁免或回环测试二进制。
+
+发布 v1.3.0 后在 .NET Framework 4.8（Windows PowerShell 5.1 宿主）对安装到
+`D:\SingleFiles\PclPatcher.Gui.Net48.exe` 的正式文件做真实 GitHub 验证：内置
+`CurrentVersion=1.3.0`；`Check("1.1.2")`、`Check("1.2.0")`、`Check("1.2.1")` 均为
+`NewerVersion, latest=1.3.0, TagName=v1.3.0, releaseName=PCL Patcher 1.3.0`；
+`Check("1.3.0")` 为 `UpToDate, latest=1.3.0`。未设置测试环境变量，直接调用正式二进制的
+`PrepareUpdate(Check("1.2.1"))`：约 4 秒内从真实 GitHub Release 获取 sidecar、下载并
+通过校验，得到 `tag=v1.3.0, version=1.3.0, size=40,169,984`，
+`sha256=0c8fe09e…f4e7078`，暂存文件实际哈希相同，`update.log` 记录 prepare start/prepared。
+检查后已清理暂存；这一步证明正式发布包能对真实 GitHub 完成下载校验，实际替换/重启的
+完整进程链路则由前述隔离 1.2.9→1.3.0 测试二进制证明。
 
 #### 12.6.3 最终 1.3.0 产物与发布资产
 

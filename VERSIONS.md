@@ -520,6 +520,14 @@ artifact 只有 Release 与 Debug 配置，抽查 `Debug 1d41269` 大小 6,212,0
   `PclPatcher.Gui.Net48.exe.sha256` 和 `SHA256SUMS.txt`（两空格分隔）；发布前复核 sidecar
   内容与产物哈希，`-SkipBuild` 也检查两个 exe 的 FileVersion。1.2.1 及更早版本没有
   `SelfUpdater`，必须手动安装一次 1.3.0；本地 1.2.9 仿真不代表旧正式版可远程升级。
+- 发布后复核：GitHub Release `v1.3.0` 为 Latest、非 draft/prerelease，5 个资产的大小与
+  API `digest` 均与本地 `dist` 一致；匿名 `curl` 重新下载 5 个资产逐一哈希相等。已将
+  匿名下载的正式 GUI 安装到 `D:\SingleFiles\PclPatcher.Gui.Net48.exe`，实际哈希
+  `0c8fe09e…f4e7078`、FileVersion `1.3.0.0`。在 .NET Framework 4.8 下对这份正式文件
+  实测 `Check("1.1.2"/"1.2.0"/"1.2.1")` 均为 `NewerVersion/latest=1.3.0/tag=v1.3.0`，
+  当前 `1.3.0` 为 `UpToDate`。无测试环境变量调用正式 `PrepareUpdate`，真实下载约 4 秒，
+  产物 40,169,984 字节且暂存实际哈希 `0c8fe09e…f4e7078` 等于正式发布 GUI；验证后清掉暂存。
+  真实发布包验证了检查与下载/校验；实际替换与重启由隔离测试二进制端到端验证。
 
 ## 5. 社区版（PCL CE）
 
