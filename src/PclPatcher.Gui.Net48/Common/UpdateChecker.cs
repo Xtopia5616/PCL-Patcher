@@ -289,20 +289,61 @@ internal static class UpdateChecker
 
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var document = XDocument.Parse(reader.ReadToEnd());
+        return ParseAtom(document);
+    }
 
+    /// <summary>
+    /// Reads the newest release from GitHub's public Atom feed. The entry's
+    /// &lt;title&gt; is the human-facing release title ("PCL Patcher 1.2.0"),
+    /// NOT the tag ("v1.2.0"). Treating the title as a version made
+    /// <see cref="CompareVersions"/> compare "1.2.0" against "PCL Patcher
+    /// 1.2.0" and claim every build, including the latest, had an update.
+    /// The tag lives in the alternate link (/releases/tag/…) and in the
+    /// entry id (tag:github.com,2008:Repository/…/v1.2.0); use those, and keep
+    /// the title only as display metadata.
+    /// </summary>
+    internal static GitHubRelease? ParseAtom(XDocument document)
+    {
         XNamespace ns = "http://www.w3.org/2005/Atom";
-        var entry = document.Root?.Element(ns + "entry");
+        var entry = document.Root?.Elements(ns + "entry").FirstOrDefault();
         if (entry is null) return null;
 
-        var title = (string?)entry.Element(ns + "title");
         var link = entry.Elements(ns + "link")
-            .FirstOrDefault(e => (string?)e.Attribute("rel") == "alternate");
+            .FirstOrDefault(e => (string?)e.Attribute("rel") == "alternate")
+            ?? entry.Elements(ns + "link").FirstOrDefault();
+        var href = (string?)link?.Attribute("href");
+        var tag = TagFromReleaseUrl(href) ?? TagFromAtomId((string?)entry.Element(ns + "id"));
 
         return new GitHubRelease
         {
-            TagName = title?.Trim(),
-            HtmlUrl = (string?)link?.Attribute("href")
+            TagName = tag,
+            Name = ((string?)entry.Element(ns + "title"))?.Trim(),
+            HtmlUrl = href,
+            PublishedAt = ((string?)entry.Element(ns + "updated"))?.Trim()
         };
+    }
+
+    private static string? TagFromReleaseUrl(string? href)
+    {
+        if (!Uri.TryCreate(href, UriKind.Absolute, out var uri)) return null;
+        const string marker = "/releases/tag/";
+        var path = uri.AbsolutePath;
+        var start = path.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0) return null;
+        var raw = path.Substring(start + marker.Length).TrimEnd('/');
+        if (raw.Length == 0) return null;
+        var tag = Uri.UnescapeDataString(raw);
+        return tag.Length == 0 ? null : tag;
+    }
+
+    private static string? TagFromAtomId(string? id)
+    {
+        const string prefix = "tag:github.com,2008:Repository/";
+        if (id is null || id.Length == 0 || !id.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        var rest = id.Substring(prefix.Length);
+        var slash = rest.IndexOf('/');
+        if (slash <= 0 || slash + 1 >= rest.Length) return null;
+        return rest.Substring(slash + 1);
     }
 
     private static HttpWebRequest CreateRequest(string url)

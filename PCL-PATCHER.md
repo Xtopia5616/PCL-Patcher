@@ -2,7 +2,7 @@
 
 作者：**Xtopia**（开发协助：DeepSeek）
 
-> **2026-12-25 更新（patcher 1.2.0）**：已适配上游 `2.99.2.0` 正式版（421）与快照版
+> **2026-12-25 更新（patcher 1.2.0；1.2.1 增补见 §12.5）**：已适配上游 `2.99.2.0` 正式版（421）与快照版
 > （422）。第 0–11 节保留对 2.99.0.x 的实现与实测记录，其中“RestrictMcDownload 是
 > 编译器折叠的常量”“后续版本通常无需改代码”等结论只适用于当时的构建。2.99.2.0 的
 > 新 IL 形状、门禁迁移、降级事故根因与修复见新增的 **§12**。
@@ -927,3 +927,64 @@ PageDownloadInstall.LoaderInit
 - 测试副本与完整记录不入库：`.test/` 被 `.gitignore` 排除；不随仓库分发任何 PCL 原版或
   补丁后二进制。`HasDeveloperKey` 运行时门禁意味着未来构建即使 7 个锚点同名也不保证
   可直接补丁，必须重新验证并把确切哈希加入 `Profiles.cs`。
+
+### 12.5 1.2.1：补齐 2.99.1.x 与 Atom 回退修复
+
+#### 12.5.1 遗漏的中间正式版
+
+对上游正式发布线和归档做全量核对后，补入三个 `exact` profile（见 §4.8 的完整来源表）：
+
+| 版本 | 原始归档提交 | 原始 SHA-256 | 备注 |
+|---|---|---|---|
+| 2.99.1.0 / 417 | `6204741` | `c10adb284fdcb2ae160ddad00af799132763ac7d7f2990138399526d09bd8ccc` | tag `2.99.1.0` 首次归档；七锚点与 2.99.2.0 相同 |
+| 2.99.1.0 / 417 | `d58a17e` | `8b88692d38a6908d23ff255e3dd8cd18b43bd9a2a7ae4e58323a3ca756650b29` | 约 52 分钟后再次归档的 EXE；同版本、同指纹、不同字节，也收录 |
+| 2.99.1.1 / 419 | `827f9a3` | `dc4590213f4f63d9a02b7de64b1919b66c04bf4a402398fb5e005f3897c1cc5c` | tag `2.99.1.1`；`ModpackInstall=8ae1e4525cced9ed`、`McFolderListUI=f49d328555b68b0d`、`RefreshButtonsUI=dc7f93d4f6399415` |
+
+补丁逻辑不用为新版本增加分支：1.2.0 的形状适配同时覆盖这些 IL。三份原版都用最终
+1.2.1 实际写盘、重载 Verify 与 `--probe` 验证；默认产物分别为
+`f79a9c5e…b7aff6576`、`7283eb8c…305706595`、`622c0591…bf106dc`。`--no-update`
+副本在隔离目录实机启动：两份 1.0 显示 `正式版 2.99.1.0 (417)`、下载页与联机提示正常；
+1.1 显示 `正式版 2.99.1.1 (419)`、下载页与原版列表 26.4.1 正常。1.0 自身对当前官方
+notice.cfg 的 `ServerSub IndexOutOfRangeException` 在该历史版本原版逻辑中已存在，未被
+本工具修改（规范化 IL 相同），不影响所验证的页面功能。
+
+快照渠道 418/420 仅有版本源码中的编译常量，没有公开可取得并核对哈希的官方二进制。
+公共 Actions 的 Debug artifact 不是服务器下发的 `Snapshot.zip`（大小、SHA-256、指纹
+均不同），未收录。当前 9 个内置 profile：2.99.0.0 两份、2.99.0.1 两份、2.99.1.0
+两份官方归档、2.99.1.1、2.99.2.0 两份。
+
+#### 12.5.2 `UpdateChecker.FetchAtom` 修复
+
+真实环境匿名 REST API 返回 403，检查更新走 `releases.atom`。GitHub Atom 条目形如：
+
+```xml
+<entry>
+  <id>tag:github.com,2008:Repository/1437923996/v1.2.0</id>
+  <link rel="alternate" type="text/html" href="https://github.com/Xtopia5616/PCL-Patcher/releases/tag/v1.2.0"/>
+  <title>PCL Patcher 1.2.0</title>
+  <updated>2026-12-25T02:16:11Z</updated>
+</entry>
+```
+
+1.2.0 的 `FetchAtom` 把 `title` 填进 `GitHubRelease.TagName`。`CompareVersions("1.2.0",
+ "PCL Patcher 1.2.0")` 把后者拆成 `["PCL Patcher 1","2","0"]` 并按字符串比较，结果永远
+是当前版本更小，连最新版也报 `NewerVersion`。1.2.1 新增 `ParseAtom(XDocument)`：
+
+- 从 alternate link 的 `/releases/tag/` 后取 tag（URL 解码，允许 tag 内斜杠）；
+- 其次从 entry id 的 `tag:github.com,2008:Repository/<repoId>/` 后取 tag；
+- `title` 仅作 `Name`，`updated` 作 `PublishedAt`；解析不到 tag 返回空让检查失败而不是
+  拿标题冒充版本。
+
+修复后的真实请求（.NET Framework 4.8，API 403 → Atom）：`Check("1.1.2")` →
+`NewerVersion/latest=1.2.0/releaseName=PCL Patcher 1.2.0`；`Check("1.2.0")` 与
+`Check("1.2.1")`（发布前线上最新仍为 1.2.0）→ `UpToDate/latest=1.2.0`。发布 1.2.1
+后的最终实测另记于发布验证回复。范围仍是“检查更新 + 提示/打开发布页”，不是静默自替换。
+
+#### 12.5.3 最终 1.2.1 产物
+
+- `PclPatcher.exe`：38,290,497 字节，SHA-256
+  `0c8e0b49324ff94478c9bafce0d722e93fd7ef133b81d0da4ee61bf3a3fb6c88`。
+- `PclPatcher.Gui.Net48.exe`：40,153,088 字节，SHA-256
+  `c6f6020e3f2a44f2e8311f3de3f87cda2dd7ea4bdc4bedf6812752e1824ce63a`。
+- 两者 FileVersion `1.2.1.0`；`pwsh .\build.ps1` 0 警告 0 错误；GUI 保留
+  `requireAdministrator`。1.2.0 的 2.99.2.0 补丁产物与两台真实 PCL 安装的哈希均未改变。
