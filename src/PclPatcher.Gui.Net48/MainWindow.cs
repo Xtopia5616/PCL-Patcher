@@ -69,6 +69,8 @@ public partial class MainWindow : Window
     private TextBlock _updateStatus;
     private PCL.MyButton _updateButton;
     private bool _updateChecking;
+    private bool _updateInstalling;
+    private bool _restartingForUpdate;
     private bool _restoreAvailable;
     private bool _lastBackupKnown;
     private string _lastBackupPath;

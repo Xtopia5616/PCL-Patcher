@@ -433,6 +433,19 @@ public partial class MainWindow : Window
 
     private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (_restartingForUpdate) return;
+        if (_updateInstalling)
+        {
+            var abortUpdate = PclDialog.Show(this,
+                "正在准备自动更新",
+                "更新包尚未交接给安装辅助进程。\n现在退出不会安装新版本，当前版本保持不变。确定退出吗？",
+                "退出", "继续更新", DialogTone.Warning);
+            if (!abortUpdate)
+            {
+                e.Cancel = true;
+                return;
+            }
+        }
         _detectCts?.Cancel();
         if (!_busy) return;
         var quit = PclDialog.Show(this,

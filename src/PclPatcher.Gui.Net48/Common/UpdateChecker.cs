@@ -36,6 +36,12 @@ internal sealed class UpdateCheckResult
     /// <summary>Release page to open in the browser.</summary>
     public string? ReleaseUrl { get; set; }
 
+    /// <summary>Raw release tag (for example "v1.2.1"), used only for the
+    /// fixed GitHub release-download URL. Never take a download host from feed
+    /// metadata: the downloader validates this tag and always uses the
+    /// repository's own HTTPS release endpoint.</summary>
+    public string? TagName { get; set; }
+
     public string? ReleaseName { get; set; }
 
     public string? PublishedAt { get; set; }
@@ -137,6 +143,7 @@ internal static class UpdateChecker
                     // Keep the API's page URL/notes when only the tag was missing.
                     release = release is null ? feed : release;
                     latest = Normalize(feed.TagName);
+                    if (release is not null && string.IsNullOrWhiteSpace(release.TagName)) release.TagName = feed.TagName;
                 }
             }
             catch (Exception ex)
@@ -169,6 +176,7 @@ internal static class UpdateChecker
             CurrentVersion = current,
             LatestVersion = latest,
             ReleaseUrl = release is not null && !string.IsNullOrEmpty(release.HtmlUrl) ? release.HtmlUrl : ReleasesUrl,
+            TagName = release?.TagName?.Trim(),
             ReleaseName = release?.Name,
             PublishedAt = release?.PublishedAt
         };
@@ -249,7 +257,7 @@ internal static class UpdateChecker
     }
 
     /// <summary>"v1.1.2+abc123" → "1.1.2"; null for empty or all-zero input.</summary>
-    private static string? Normalize(string? raw)
+    internal static string? Normalize(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
 

@@ -7,7 +7,9 @@
     1. verifies the working tree is clean and the tag exists (creates an
        annotated tag when missing, using RELEASE-<tag>.md as the body);
     2. builds dist/ unless -SkipBuild is passed;
-    3. pushes the tag and calls `gh release create` with the two binaries.
+    3. writes per-file .sha256 sidecars and a combined SHA256SUMS.txt into dist/;
+    4. pushes the tag and calls `gh release create` with the two binaries and
+       all three checksum files. The GUI's self-updater requires the GUI sidecar.
 
     Requires the GitHub CLI authenticated with repo scope:
         winget install --id GitHub.cli
@@ -67,13 +69,48 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "build.ps1 失败（退出码 $LASTEXITCODE）" }
 }
 
+$binaries = @('PclPatcher.exe', 'PclPatcher.Gui.Net48.exe')
+foreach ($name in $binaries) {
+    $asset = Join-Path $root "dist\$name"
+    if (-not (Test-Path $asset)) { throw "缺少产物：$asset（去掉 -SkipBuild 重新构建）" }
+    $expectedFileVersion = "$($Tag.TrimStart('v')).0"
+    $actualFileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($asset).FileVersion
+    if ($actualFileVersion -ne $expectedFileVersion) {
+        throw "产物版本不匹配：$name 的 FileVersion 是 $actualFileVersion，tag $Tag 需要 $expectedFileVersion。去掉 -SkipBuild 重新构建。"
+    }
+}
+
+Write-Host "== 生成 SHA-256 校验资产 ==" -ForegroundColor Cyan
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$sumLines = [System.Collections.Generic.List[string]]::new()
+foreach ($name in $binaries) {
+    $asset = Join-Path $root "dist\$name"
+    $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+    $line = "$hash  $name"
+    [System.IO.File]::WriteAllText("$asset.sha256", $line + "`n", $utf8NoBom)
+    $sumLines.Add($line)
+    Write-Host "  $name  $hash"
+}
+$sumsPath = Join-Path $root 'dist\SHA256SUMS.txt'
+[System.IO.File]::WriteAllText($sumsPath, ($sumLines -join "`n") + "`n", $utf8NoBom)
+
+# Refuse to publish a sidecar whose own contents do not match the generated hash.
+foreach ($name in $binaries) {
+    $asset = Join-Path $root "dist\$name"
+    $expected = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sidecar = [System.IO.File]::ReadAllText("$asset.sha256")
+    if ($sidecar -notmatch ('(?m)^' + [regex]::Escape($expected) + '  ' + [regex]::Escape($name) + '\r?$')) {
+        throw "生成的校验文件未通过复核：$asset.sha256"
+    }
+}
+
 $assets = @(
     (Join-Path $root 'dist\PclPatcher.exe'),
-    (Join-Path $root 'dist\PclPatcher.Gui.Net48.exe')
+    (Join-Path $root 'dist\PclPatcher.exe.sha256'),
+    (Join-Path $root 'dist\PclPatcher.Gui.Net48.exe'),
+    (Join-Path $root 'dist\PclPatcher.Gui.Net48.exe.sha256'),
+    $sumsPath
 )
-foreach ($asset in $assets) {
-    if (-not (Test-Path $asset)) { throw "缺少产物：$asset（去掉 -SkipBuild 重新构建）" }
-}
 
 Write-Host "== 推送 tag ==" -ForegroundColor Cyan
 git push origin $Tag

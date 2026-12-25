@@ -561,7 +561,7 @@ public partial class MainWindow : Window
 
     private async void CheckUpdates_Click()
     {
-        if (_updateChecking) return;
+        if (_updateChecking || _updateInstalling) return;
 
         // No readable version means no comparison: do exactly what the
         // unknown-version copy promises and open the release page.
@@ -596,15 +596,15 @@ public partial class MainWindow : Window
         _updateChecking = false;
         _updateButton.IsEnabled = true;
         _updateButton.Opacity = 1.0;
-        ApplyUpdateResult(result);
+        await ApplyUpdateResultAsync(result);
     }
 
     /// <summary>
-    /// Renders one check result in the About card. A newer release also asks
-    /// whether to open the release page, so the answer is not buried in a
-    /// one-line status.
+    /// Renders one check result in the About card. A newer release asks whether
+    /// to download and install it now; choosing "稍后" leaves the running exe
+    /// untouched and the release page remains available for manual download.
     /// </summary>
-    private void ApplyUpdateResult(UpdateCheckResult result)
+    private async Task ApplyUpdateResultAsync(UpdateCheckResult result)
     {
         if (result is null) return;
 
@@ -620,14 +620,19 @@ public partial class MainWindow : Window
 
             case UpdateCheckState.NewerVersion:
                 SetUpdateStatus("发现新版本 v" + result.LatestVersion + "，当前 v" + result.CurrentVersion +
-                                "（刚刚检查）；可打开发布页查看更新说明。", PclUi.Amber);
-                var open = PclDialog.Show(this,
+                                "（刚刚检查），等待确认是否自动更新。", PclUi.Amber);
+                var install = PclDialog.Show(this,
                     "发现新版本",
                     "GitHub 上已有新版本：v" + result.LatestVersion + "\n" +
                     "当前版本：v" + result.CurrentVersion + "\n\n" +
-                    "是否打开发布页查看更新说明与下载？",
-                    "打开发布页", "稍后", DialogTone.Info);
-                if (open) OpenInBrowser(result.ReleaseUrl);
+                    "是否立即下载并自动更新？\n" +
+                    "更新包会先通过发布方 SHA-256 校验，安装完成后自动重启；选择“稍后”则不改动当前版本。",
+                    "立即更新", "稍后", DialogTone.Info);
+                if (install)
+                    await InstallUpdateAsync(result);
+                else
+                    SetUpdateStatus("发现新版本 v" + result.LatestVersion + "，当前 v" + result.CurrentVersion +
+                                    "；已暂不更新（刚刚检查）。仍可从下方发布页手动下载。", PclUi.Amber);
                 break;
 
             case UpdateCheckState.UnknownVersion:
@@ -639,6 +644,67 @@ public partial class MainWindow : Window
                 SetUpdateStatus("检查失败：" + (string.IsNullOrEmpty(result.Error) ? "未知错误" : result.Error) +
                                 "。可打开发布页手动确认。", PclUi.Red);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Downloads the new single-file GUI, verifies its published SHA-256 and
+    /// starts the already-verified staged copy in helper mode. The helper waits
+    /// for this process to exit before replacing the installed exe. Any error
+    /// before that handoff leaves the current executable untouched.
+    /// </summary>
+    private async Task InstallUpdateAsync(UpdateCheckResult result)
+    {
+        if (_updateInstalling) return;
+        _updateInstalling = true;
+        _updateButton.IsEnabled = false;
+        _updateButton.Opacity = 0.55;
+
+        Action<string> progress = message =>
+        {
+            if (Dispatcher.CheckAccess())
+                SetUpdateStatus(message, PclUi.Accent);
+            else
+                Dispatcher.BeginInvoke(new Action(() => SetUpdateStatus(message, PclUi.Accent)));
+        };
+
+        try
+        {
+            SetUpdateStatus("正在准备自动更新到 v" + result.LatestVersion + "…", PclUi.Accent);
+            var prepared = await Task.Run(() => SelfUpdater.PrepareUpdate(result, progress));
+            progress("v" + prepared.Version + " 已下载并通过 SHA-256 校验，正在重启并完成安装…");
+            _restartingForUpdate = true;
+            if (!SelfUpdater.LaunchApplyHelper(prepared, out var error))
+            {
+                _restartingForUpdate = false;
+                throw new InvalidOperationException(error ?? "无法启动更新辅助进程");
+            }
+
+            // The helper waits for this PID to exit. Let the final status paint
+            // first, then shut down normally; OnClosing sees _restartingForUpdate
+            // and skips the "patch is running" prompt.
+            await Task.Delay(250);
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            _restartingForUpdate = false;
+            _updateInstalling = false;
+            if (_updateButton != null)
+            {
+                _updateButton.IsEnabled = true;
+                _updateButton.Opacity = 1.0;
+            }
+            var reason = ex is AggregateException aggregate && aggregate.InnerException != null
+                ? aggregate.InnerException.Message
+                : ex.Message;
+            SetUpdateStatus("自动更新失败：" + reason + "。当前版本未改动，可重试或从发布页手动下载。", PclUi.Red);
+            PclDialog.Show(this,
+                "自动更新失败",
+                "未能自动安装 v" + result.LatestVersion + "：\n" + reason + "\n\n" +
+                "当前 v" + result.CurrentVersion + " 保持不变。\n" +
+                "可稍后重试，或从 GitHub 发布页手动下载。",
+                "知道了", null, DialogTone.Error);
         }
     }
 

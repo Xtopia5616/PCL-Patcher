@@ -11,6 +11,18 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // A downloaded new exe starts once in this helper mode: the old GUI has
+        // already exited or is exiting, so this process can replace the
+        // installed file without a second binary and relaunch it. This branch
+        // must run before any PCL types are resolved or loaded.
+        if (SelfUpdater.IsApplyMode(e.Args))
+        {
+            var exitCode = SelfUpdater.ApplyFromArgs(e.Args);
+            Shutdown(exitCode);
+            return;
+        }
+        SelfUpdater.ScheduleCleanup();
+
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             File.WriteAllText(IOPath.Combine(AppDomain.CurrentDomain.BaseDirectory, "crash.log"),
                 args.ExceptionObject?.ToString() ?? "unknown");
@@ -548,5 +560,4 @@ public partial class App : Application
         return null;
     }
 }
-
 

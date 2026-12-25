@@ -26,6 +26,13 @@
     <PclPatcherManagedDir>$(MSBuildThisFileDirectory)..\PclPatcher\bin\$(Configuration)\net10.0\</PclPatcherManagedDir>
   </PropertyGroup>
 
+  <!-- Only a separate, explicitly flagged local test build may redirect update
+       downloads to a loopback feed. Official release builds never define this
+       symbol, so PCLPATCHER_UPDATE_TEST_BASE has no effect there. -->
+  <PropertyGroup Condition="'$(PclPatcherUpdateTestHooks)' == 'true'">
+    <DefineConstants>$(DefineConstants);PCLPATCHER_UPDATE_TEST_HOOKS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Reference Include="Plain Craft Launcher 2">
       <HintPath>$(PclLauncherPath)</HintPath>

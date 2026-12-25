@@ -470,6 +470,57 @@ artifact 只有 Release 与 Debug 配置，抽查 `Debug 1d41269` 大小 6,212,0
 - 更新检查能力边界：发现新版本后弹窗询问，用户确认仅打开浏览器发布页手动下载；不会
   静默下载或替换 exe。真正的自动安装/自替换未实现。
 
+### 4.9 PCL Patcher 1.3.0：确认式自动更新（2026-12-25）
+
+本节记录的是本工具自己的更新器；没有新增 PCL profile，1.2.1 的 9 个已验证构建和补丁
+产物哈希全部保持不变。
+
+#### 4.9.1 行为与信任边界
+
+- `UpdateCheckResult` 在 API 或 Atom 返回 `NewerVersion` 时都携带通过校验的 `TagName`；
+  GUI 不再只提供「打开发布页」，而是询问「立即更新」/「稍后」。只有用户确认才安装，
+  不轮询、不后台静默替换。
+- `SelfUpdater.PrepareUpdate` 在固定常量 `https://github.com/Xtopia5616/PCL-Patcher/releases/download/`
+  下拼接经过格式与版本一致性检查的 tag；先取必需资产 `PclPatcher.Gui.Net48.exe.sha256`，
+  再下载 `PclPatcher.Gui.Net48.exe`。HTTPS 重定向逐跳复核（最多 6 跳），回环测试传输之外
+  不接受明文降级。包先写 LocalAppData 的 GUID `.part`，限制 128 MiB，拒绝空包、短读，
+  下载字节的 SHA-256 和 PE 文件版本都匹配才进入暂存。缺 sidecar、404、坏哈希、错误版本
+  或当前版本不旧于目标时均不替换。
+- 暂存的新版单文件 GUI 作为 `--apply-update` 辅助进程启动：验证自身哈希，等待父 PID
+  退出（上限 30 秒），把自身复制到目标目录的临时文件再验哈希，用 `File.Replace` 原子替换
+  并保留 `.update-old`（非 NTFS 的移动回退失败会恢复），再次核对目标哈希，然后启动新版。
+  新版立即退出或任一步异常时恢复本轮备份并尽量重新打开旧版；成功则删除备份，后台清理
+  暂存。结果写 `%LOCALAPPDATA%\PclPatcher\update.log`，失败在主 GUI 红色状态和对话框可见。
+- 校验值的信任来自 GitHub Release 的 TLS 发布渠道；SHA-256 保证下载内容与该发布声明一致，
+  是本项目可自校验的完整性方案，不宣称是独立 Authenticode 代码签名。测试覆盖的
+  `PCLPATCHER_UPDATE_TEST_BASE` 只在显式 `-p:PclPatcherUpdateTestHooks=true` 的独立
+  构建中存在；正式构建不定义符号、忽略该环境变量，不随发布包分发测试版本。
+
+#### 4.9.2 1.3.0 实测记录
+
+- 构建：`pwsh .\build.ps1` 0 警告 0 错误。最终 `PclPatcher.exe` 38,290,489 字节，SHA-256
+  `6d5400c788c8888638dad3ddb9bc11f844cf92ef8e75d638580df27c82437da5`；GUI
+  40,169,984 字节，SHA-256
+  `0c8fe09e4d7eb134ec28f55baf1d681145785eb7d043223acc2ec7d91f4e7078`。两者
+  FileVersion `1.3.0.0`；正式 GUI 保留 `requireAdministrator`，二进制不含
+  `PCLPATCHER_UPDATE_TEST_BASE` 字符串。
+- 本地真实 GUI 端到端（隔离副本，普通权限，测试开关编译）：旧 `1.2.9.0` SHA-256
+  `edff6b87bed55da874d8ed287c43554069e0615a028af0039cfb002e6e796cac`，新版 `1.3.0.0`
+  测试二进制 `41b4ff150cfac69a30dacde7d888839ac36fa0eee886631f678c0b13d310c130`。
+  Python 回环假 Release 提供 v1.3.0 JSON、exe 与正确 sidecar；实际 UIA 点击「检查更新」
+  →「立即更新」。观察旧 PID 退出、暂存路径的辅助 PID、安装目标的新 PID；日志四阶段
+  （prepared / helper started / apply start / apply success）齐全。最终目标哈希等于测试新版，
+  重启 GUI 关于页显示 `v1.3.0`；`updates`、备份和安装目录临时文件清空。
+- 负例一（sidecar 全零错误哈希）：下载两资产后报「更新包 SHA-256 与发布校验值不一致」；
+  旧 PID 仍运行、安装目标仍为旧哈希、暂存无文件残留，关闭错误框后检查按钮再次可用。
+- 负例二（缺 sidecar，HTTP 404）：报「获取更新校验值失败：GitHub 返回 HTTP 404」；旧
+  PID 与旧哈希不变、无部分文件、错误框关闭后按钮可用。两负例都证明错误不会伪装成成功
+  安装，也不会退出用户正在使用的旧 GUI。
+- `scripts/publish_release.ps1` 已生成并上传 `PclPatcher.exe.sha256`、
+  `PclPatcher.Gui.Net48.exe.sha256` 和 `SHA256SUMS.txt`（两空格分隔）；发布前复核 sidecar
+  内容与产物哈希，`-SkipBuild` 也检查两个 exe 的 FileVersion。1.2.1 及更早版本没有
+  `SelfUpdater`，必须手动安装一次 1.3.0；本地 1.2.9 仿真不代表旧正式版可远程升级。
+
 ## 5. 社区版（PCL CE）
 
 `PCL-Community/PCL-CE` 的每个 Release 都带成品资产

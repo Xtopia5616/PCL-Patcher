@@ -2,7 +2,7 @@
 
 作者：**Xtopia**（开发协助：DeepSeek）
 
-> **2026-12-25 更新（patcher 1.2.0；1.2.1 增补见 §12.5）**：已适配上游 `2.99.2.0` 正式版（421）与快照版
+> **2026-12-25 更新（PCL 适配 1.2.0；1.2.1 与 1.3.0 增补见 §12.5、§12.6）**：已适配上游 `2.99.2.0` 正式版（421）与快照版
 > （422）。第 0–11 节保留对 2.99.0.x 的实现与实测记录，其中“RestrictMcDownload 是
 > 编译器折叠的常量”“后续版本通常无需改代码”等结论只适用于当时的构建。2.99.2.0 的
 > 新 IL 形状、门禁迁移、降级事故根因与修复见新增的 **§12**。
@@ -676,7 +676,7 @@ PCL 的 `ModAnimation` 动画线程和 PCL 主窗体生命周期绑定，直接�
 `<Version>`，不再手写进代码），右侧是「检查更新」按钮，下面常驻 GitHub 仓库与发布页链接；
 页头另外把仓库网址原样写出来，方便复制。
 
-点「检查更新」只做一次 GET，不上传任何本机信息：
+点「检查更新」只读取公开的发布信息，不上传任何本机信息：
 
 | 顺序 | 地址 | 用途 |
 |---|---|---|
@@ -689,15 +689,35 @@ PCL 的 `ModAnimation` 动画线程和 PCL 主窗体生命周期绑定，直接�
 结果分三种：
 
 - **已是最新**（或本机构建比线上还新）：绿色状态行；
-- **发现新版本**：橙色状态行，同时弹窗询问是否打开发布页；
+- **发现新版本**：橙色状态行，同时弹窗告知线上/当前版本，并询问「立即更新」还是「稍后」；
+  「稍后」不改动当前 exe，卡片下方仍保留发布页链接供手动下载；
 - **检查失败**：红色状态行写明原因（DNS、连接中断、TLS、403…），发布页链接仍然可用。
+
+「立即更新」不会静默执行，只在你点击确认后开始。1.3.0 的实际下载步骤与完整性规则如下：
+
+| 步骤 | 来源 | 规则 |
+|---|---|---|
+| 1 | `releases/download/<tag>/PclPatcher.Gui.Net48.exe.sha256` | `<tag>` 来自检查结果，必须符合 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` 且归一化后等于 `LatestVersion`；校验文件必须有且仅有一行 64 位 SHA-256（可带 `  PclPatcher.Gui.Net48.exe` 文件名） |
+| 2 | 同一 `<tag>` 下的 `PclPatcher.Gui.Net48.exe` | 写入 `%LOCALAPPDATA%\PclPatcher\updates\<tag>\` 下的 `.part-<guid>`；流式限制最多 128 MiB，拒绝空包、长度不符与超过上限；HTTPS 下载遇到重定向时逐跳重验，不允许降为明文 |
+| 3 | 本地校验 | 对下载完的字节计算 SHA-256，必须等于第 1 步声明的值；再用 `FileVersionInfo` 确认文件版本等于待安装的 `LatestVersion`，才原子改名为暂存 exe |
+| 4 | 启动暂存 exe 的 `--apply-update` 辅助模式 | 暂存 exe 先自校验；旧 GUI 正常关闭后，把自身复制到目标 exe 同目录的临时文件并复核 SHA-256；`File.Replace` 原子替换目标并留下 `.update-old` 备份，再复核目标哈希 |
+| 5 | 启动新版并收尾 | 新 GUI 保持原命令行参数启动；约 350 ms 内立即退出则视为启动失败并回滚备份、恢复旧版。成功后辅助进程删除备份，新 GUI 在后台重试清理暂存与残留临时文件 |
+
+下载基址是编译进官方程序的常量 `https://github.com/Xtopia5616/PCL-Patcher/releases/download/`，
+不采用 API/Atom 返回的下载地址，因此发布元数据只能决定经过白名单校验的 tag。任何一步失败时，
+错误显示在红色状态行和「自动更新失败」对话框里，当前正在运行的 exe 保持不变（替换或新进程
+启动失败时由辅助进程回滚），暂存部分文件会删除，更新按钮恢复可用。日志在
+`%LOCALAPPDATA%\PclPatcher\update.log`。SHA-256 由同一 GitHub Release 发布，用于防止传输损坏
+或内容与发布声明不符；它不等同于独立签名的代码身份认证。
 
 读不到版本号时（例如自编译产物没有版本元数据），卡片显示「版本未知」，按钮直接打开
 GitHub 发布页：这正是原先只写“版本未知”的位置，现在文案里就说明可以去 GitHub 检查更新。
 
 调试 / 镜像：`PCLPATCHER_UPDATE_API` 可覆盖第 1 步的地址（Atom 兜底仍走 github.com）。
 指向 `http://127.0.0.1:<port>/release.json` 的本地假 feed 即可回归上表三种结果——
-回环地址会绕开系统代理，`.test/gui-update2.ps1` 就是这么截图的。
+回环地址会绕开系统代理。自更新另需一个**显式带 `-p:PclPatcherUpdateTestHooks=true` 编译的**
+测试版本才会读取 `PCLPATCHER_UPDATE_TEST_BASE` 指向回环下载基址；正式构建不定义
+`PCLPATCHER_UPDATE_TEST_HOOKS`，该环境变量完全无效，详见 §12.6。
 
 选择逻辑有独立回归用例（`patcher-lab/.test/catalogtest`，纯 net48 控制台）：
 0.0 原版 → `2.99.0.0`，0.1 原版 → `2.99.0.1`，0.1 已打补丁 → 靠 `.bak` 仍显示 `2.99.0.1`，
@@ -988,3 +1008,74 @@ notice.cfg 的 `ServerSub IndexOutOfRangeException` 在该历史版本原版逻�
   `c6f6020e3f2a44f2e8311f3de3f87cda2dd7ea4bdc4bedf6812752e1824ce63a`。
 - 两者 FileVersion `1.2.1.0`；`pwsh .\build.ps1` 0 警告 0 错误；GUI 保留
   `requireAdministrator`。1.2.0 的 2.99.2.0 补丁产物与两台真实 PCL 安装的哈希均未改变。
+
+### 12.6 1.3.0：校验下载、自替换与重启
+
+#### 12.6.1 范围与流程
+
+1.3.0 顺手修复了 Atom 回退只用标签生成结果、却可能丢掉 API 合并结果中 `TagName` 的边界，
+使 `UpdateCheckResult.TagName` 在两种来源下都可供安装器使用；PCL 补丁逻辑、内置 9 个
+profile、两个真实 PCL 安装均未改动。功能边界仍是**用户确认后的前台自动更新**，不是后台
+静默服务：只有「检查更新」返回 `NewerVersion` 后询问，点「立即更新」才联网下载，点「稍后」
+仅改状态文案。版本未知或检查失败不会进入安装流程；当前版本不早于线上时也不会。
+
+`SelfUpdater`（`src\PclPatcher.Gui.Net48\Common\SelfUpdater.cs`）与 GUI 的集成如下：
+
+- `PrepareUpdate(result, progress)` 只接受 `NewerVersion`，先验证 tag 和 `LatestVersion`
+  一致、`CompareVersions(current, latest) < 0`。下载基址只取编译期常量；tag 只用于常量下
+  经过 URL 编码的路径段。校验资产必须先于 exe 获取，且必须恰有一行合法 64 位哈希。
+- 下载使用 net48 的 `HttpWebRequest`，不新增运行时依赖。重定向手动逐跳处理，最多 6 跳；
+  除测试回环传输外只允许 HTTPS，从 HTTPS 跳到明文 HTTP 会被拒绝。包体以 GUID 临时名
+  写入 LocalAppData，单包最多 128 MiB，空包、短读或超限均失败。流式 SHA-256 必须与发布
+  sidecar 一致，随后核对 PE 文件版本；成功后才是暂存 exe，失败时删除本次 `.part` 和空目录。
+- 暂存 exe 由父 GUI 以 `UseShellExecute=false`、`--apply-update <parentPid> <目标> <哈希> <原参数>`
+  启动，路径和原参数是无空格 Base64URL。辅助模式在 `App.OnStartup` 最前面拦截，不创建
+  窗口、不加载 PCL，也不调用正常启动的清理。它先复核自身 SHA-256，再用进程等待确认旧 GUI
+  退出（最多 30 秒）。替换前把自身复制到目标目录并校验副本，再用 `File.Replace` 保留
+  `.update-old`；非 NTFS 才退回两次同卷移动并在第二步失败时恢复。替换后再次核对目标哈希，
+  以原参数启动新版；若新版约 350 ms 内立即退出则判定启动失败。
+- 失败路径只在本轮确实可能创建了备份时回滚，避免误恢复旧尝试留下的陈旧文件；旧 GUI 已
+  退出而新进程未能启动时，会重新打开回滚后的旧版。辅助进程错误另有原生错误对话框并写日志。
+  成功路径 best-effort 删除备份，正常启动的新 GUI 后台重试清理 `updates` 暂存和目标旁的
+  `.update-old` / `.update-*.tmp`。关闭主窗口时若仍在下载会先确认，若已交接给辅助进程则
+  不再弹“补丁正在运行”，让替换正常继续。
+- 测试注入是编译期隔离的：只有显式 `-p:PclPatcherUpdateTestHooks=true` 才定义
+  `PCLPATCHER_UPDATE_TEST_HOOKS` 并允许 `PCLPATCHER_UPDATE_TEST_BASE` 指向回环 HTTP 假
+  GitHub Release；正式 `build.ps1` 不传该属性，最终 GUI 二进制不含测试开关名称，环境变量无效。
+
+#### 12.6.2 本地端到端实测
+
+使用最终源码另编两份**普通权限、带测试开关**的单文件 GUI：旧版 `FileVersion=1.2.9.0`
+（SHA-256 `edff6b87bed55da874d8ed287c43554069e0615a028af0039cfb002e6e796cac`）与新版
+`1.3.0.0`（`41b4ff150cfac69a30dacde7d888839ac36fa0eee886631f678c0b13d310c130`）。
+本机 Python 回环服务器提供假 `releases/latest` JSON、v1.3.0 GUI 资产与 sidecar；由真实
+WPF GUI 的 UIA 自动化点击「关于」→「检查更新」→「立即更新」，不是直接调用安装函数：
+
+- 旧进程退出前界面显示 `v1.2.9`，确认框写明「线上 v1.3.0 / 当前 v1.2.9 / 立即更新 / 稍后」。
+- 观察到的进程顺序：旧 GUI（安装目录）→ 辅助进程（`%LOCALAPPDATA%\PclPatcher\updates\v1.3.0\`）
+  →旧 PID 退出→安装目录启动新 PID。`update.log` 依次记录 prepare、helper started、apply start、
+  apply success，目标最终哈希等于测试新版 `41b4ff15…d310c130`；重启后的 GUI 关于页实际
+  显示 `v1.3.0`。暂存目录、`.update-old`、`.update-*.tmp` 均被清理。
+- 负例 A：包体仍在但 sidecar 改为全零错误哈希。下载完成后被拒绝，界面报告
+  「更新包 SHA-256 与发布校验值不一致（期望 000…，实际 41b4…）」。旧 PID 仍运行、目标
+  哈希仍为 `edff6b87…`，无暂存文件残留；关闭错误框后按钮恢复可用。
+- 负例 B：移除 sidecar（服务器返回 HTTP 404）。界面报告「获取更新校验值失败：GitHub 返回
+  HTTP 404」，旧进程、旧哈希不变，无部分文件，错误框可关闭且可继续检查。
+- 负例 A/B 均验证更新失败不会退出当前 GUI、不会留下伪装成新版的文件，也不会吞掉错误。
+这些测试只在 `.test/` 的隔离副本与本机 `%LOCALAPPDATA%\PclPatcher` 中进行，不发布临时提权
+豁免或回环测试二进制。正式版对真实 GitHub 的最终下载验证记录见发布回复。
+
+#### 12.6.3 最终 1.3.0 产物与发布资产
+
+- `PclPatcher.exe`：38,290,489 字节，SHA-256
+  `6d5400c788c8888638dad3ddb9bc11f844cf92ef8e75d638580df27c82437da5`。
+- `PclPatcher.Gui.Net48.exe`：40,169,984 字节，SHA-256
+  `0c8fe09e4d7eb134ec28f55baf1d681145785eb7d043223acc2ec7d91f4e7078`。
+- 两者 `FileVersion=1.3.0.0`，`pwsh .\build.ps1` 0 警告 0 错误；GUI 保留
+  `requireAdministrator`，正式二进制的 ASCII 内容不含 `PCLPATCHER_UPDATE_TEST_BASE`。
+- `scripts\publish_release.ps1` 在构建后为两个 exe 各写 `<name>.sha256` 并写
+  `SHA256SUMS.txt`（小写十六进制、两空格分隔文件名），复核 sidecar 匹配后才随两个 exe
+  一并上传；`-SkipBuild` 也要求产物 FileVersion 与 tag 一致。发布 workflow 不再只有 exe。
+- 1.2.1 及更早客户端本身没有自替换代码，需手动安装一次 1.3.0；之后 1.3.0 才能发现并安装
+  后续发布。不能把本地 1.2.9→1.3.0 仿真说成已对旧正式版远程完成升级。新版本发布时若缺少
+  sidecar 或文件版本/哈希不符，安装器会拒绝而不是覆盖。
